@@ -3,11 +3,6 @@ import {
   HelpCircle, 
   Search, 
   ChevronDown, 
-  ShieldCheck, 
-  DollarSign, 
-  Layers, 
-  Cpu, 
-  FileText,
   Building2,
   ExternalLink,
   CheckCircle2

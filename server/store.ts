@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { DebtItem, RecoveryLogEntry, BaselineConfig, ReportOutput, ShaClaim, INITIAL_SHA_CLAIMS, UserProfile } from '../types';
+import { DebtItem, RecoveryLogEntry, BaselineConfig, ReportOutput, ShaClaim, INITIAL_SHA_CLAIMS, UserProfile, HealthcareSkillExecutionResult } from '../types';
 import { INITIAL_DEBT_ITEMS, INITIAL_RECOVERY_ENTRIES, DEFAULT_BASELINE_CONFIG } from '../constants/sampleDebts';
 import { adminDb, isFirestoreAdminAvailable } from './firebaseAdmin';
 
@@ -21,6 +21,7 @@ interface ServerDataStore {
   baselineConfig: BaselineConfig;
   reports: ReportOutput[];
   auditLogs: SyncAuditLog[];
+  healthcareSkillResults: HealthcareSkillExecutionResult[];
 }
 
 interface RootPersistence {
@@ -44,7 +45,8 @@ class Store {
       claims: [...INITIAL_SHA_CLAIMS],
       baselineConfig: { ...DEFAULT_BASELINE_CONFIG },
       reports: [],
-      auditLogs: []
+      auditLogs: [],
+      healthcareSkillResults: []
     };
     this.facilityData = {};
     this.registeredProfiles = [];
@@ -53,6 +55,7 @@ class Store {
 
   private getStore(isGuest: boolean = true, facilityId: string = 'MFL #14920'): ServerDataStore {
     if (isGuest) {
+      if (!this.guestData.healthcareSkillResults) this.guestData.healthcareSkillResults = [];
       return this.guestData;
     }
     const cleanKey = (facilityId || 'MFL #14920').trim();
@@ -66,8 +69,12 @@ class Store {
           hospitalName: cleanKey
         },
         reports: [],
-        auditLogs: []
+        auditLogs: [],
+        healthcareSkillResults: []
       };
+    }
+    if (!this.facilityData[cleanKey].healthcareSkillResults) {
+      this.facilityData[cleanKey].healthcareSkillResults = [];
     }
     return this.facilityData[cleanKey];
   }
@@ -84,6 +91,7 @@ class Store {
           if (parsed.guest.baselineConfig) this.guestData.baselineConfig = parsed.guest.baselineConfig;
           if (Array.isArray(parsed.guest.reports)) this.guestData.reports = parsed.guest.reports;
           if (Array.isArray(parsed.guest.auditLogs)) this.guestData.auditLogs = parsed.guest.auditLogs;
+          if (Array.isArray(parsed.guest.healthcareSkillResults)) this.guestData.healthcareSkillResults = parsed.guest.healthcareSkillResults;
         } else if (parsed.debts) {
           // Backward compatibility
           this.guestData.debts = parsed.debts;
@@ -427,6 +435,48 @@ class Store {
     }
     this.saveToDisk();
     return profile;
+  }
+
+  // ==========================================
+  // GEMINI FOR HEALTHCARE AGENT SKILLS STORE
+  // ==========================================
+  public getHealthcareSkillResults(isGuest: boolean = true, facilityId?: string): HealthcareSkillExecutionResult[] {
+    const store = this.getStore(isGuest, facilityId);
+    return store.healthcareSkillResults || [];
+  }
+
+  public addHealthcareSkillResult(result: HealthcareSkillExecutionResult, isGuest: boolean = true, facilityId?: string): HealthcareSkillExecutionResult {
+    const store = this.getStore(isGuest, facilityId);
+    if (!store.healthcareSkillResults) store.healthcareSkillResults = [];
+    store.healthcareSkillResults = [result, ...store.healthcareSkillResults.slice(0, 49)];
+    this.saveToDisk();
+    return result;
+  }
+
+  public updateHealthcareSkillSignOff(
+    id: string,
+    signOff: {
+      status: 'pending_review' | 'approved' | 'rejected' | 'escalated';
+      reviewedBy?: string;
+      reviewedAt?: string;
+      reviewerRole?: string;
+      reviewerNotes?: string;
+      overrideApplied?: boolean;
+    },
+    isGuest: boolean = true,
+    facilityId?: string
+  ): HealthcareSkillExecutionResult | null {
+    const store = this.getStore(isGuest, facilityId);
+    if (!store.healthcareSkillResults) return null;
+    const idx = store.healthcareSkillResults.findIndex(r => r.id === id);
+    if (idx === -1) return null;
+    store.healthcareSkillResults[idx].humanSignOff = {
+      ...store.healthcareSkillResults[idx].humanSignOff,
+      ...signOff,
+      reviewedAt: signOff.reviewedAt || new Date().toISOString()
+    };
+    this.saveToDisk();
+    return store.healthcareSkillResults[idx];
   }
 }
 

@@ -1,19 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  ShieldCheck, 
   Search, 
   AlertTriangle, 
   CheckCircle2, 
   Send, 
   RefreshCw,
-  Scale, 
-  Wand2, 
   Check,
-  Download,
   PlusCircle,
   X
 } from 'lucide-react';
-import { ShaClaim as Claim } from '../../types';
+import { ShaClaim as Claim, INITIAL_SHA_CLAIMS } from '../../types';
 import { apiService } from '../../services/apiService';
 import { safeStorage } from '../../utils/storage';
 
@@ -22,73 +18,6 @@ interface ShaClaimsViewProps {
   isGuest?: boolean;
   facilityCode?: string;
 }
-
-const INITIAL_CLAIMS: Claim[] = [
-  {
-    id: 'SHA-CLM-9811',
-    memberId: 'SHA-90821-K',
-    diagnosis: 'Single delivery by caesarean section',
-    icdCode: 'O82.0',
-    tariffCode: 'MAT-CS-SPEC-01',
-    tariffName: 'Inpatient Surgical Maternity',
-    originalAmount: 49500,
-    cappedAmount: 45000,
-    status: 'Action Required',
-    issueType: 'tariff_cap',
-    issueDescription: 'Itemized total exceeds SHA tariff cap by KES 4,500.',
-    recommendedFix: 'Cap at standard KES 45,000 tariff'
-  },
-  {
-    id: 'SHA-CLM-9815',
-    memberId: 'SHA-43102-L',
-    diagnosis: 'Infectious gastroenteritis and colitis',
-    icdCode: 'A09',
-    tariffCode: 'PED-IP-02',
-    tariffName: 'Inpatient Pediatrics',
-    originalAmount: 22000,
-    cappedAmount: 22000,
-    status: 'Action Required',
-    issueType: 'missing_icd',
-    issueDescription: 'Missing mandatory secondary dehydration code E86.0 for inpatient claim.',
-    recommendedFix: 'Add E86.0 (Dehydration)'
-  },
-  {
-    id: 'SHA-CLM-9824',
-    memberId: 'SHA-77190-M',
-    diagnosis: 'Hemodialysis maintenance cycle',
-    icdCode: 'Z49.1',
-    tariffCode: 'REN-DIAL-04',
-    tariffName: 'Renal Dialysis Session',
-    originalAmount: 78500,
-    cappedAmount: 78500,
-    status: 'Action Required',
-    issueType: 'preauth_missing',
-    issueDescription: 'Biometric authorization token missing from emergency intake.',
-    recommendedFix: 'Send pre-auth SMS request to patient'
-  },
-  {
-    id: 'SHA-CLM-9790',
-    memberId: 'SHA-11029-P',
-    diagnosis: 'General gynecological examination',
-    icdCode: 'Z01.419',
-    tariffCode: 'GYN-OP-01',
-    tariffName: 'Outpatient Specialist Clinic',
-    originalAmount: 12000,
-    cappedAmount: 12000,
-    status: 'Ready'
-  },
-  {
-    id: 'SHA-CLM-9784',
-    memberId: 'SHA-66410-Q',
-    diagnosis: 'Type 2 diabetes with ophthalmic complications',
-    icdCode: 'E11.3',
-    tariffCode: 'MED-OP-03',
-    tariffName: 'Chronic Care Clinic',
-    originalAmount: 8500,
-    cappedAmount: 8500,
-    status: 'Ready'
-  }
-];
 
 export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({ 
   onShowToast,
@@ -99,14 +28,14 @@ export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({
 
   const [claims, setClaims] = useState<Claim[]>(() => {
     try {
-      const saved = localStorage.getItem(storageKey);
+      const saved = safeStorage.getItem(storageKey);
       if (saved) {
         return JSON.parse(saved);
       }
     } catch (e) {
       console.warn('Failed to read claims', e);
     }
-    return isGuest ? INITIAL_CLAIMS : [];
+    return isGuest ? INITIAL_SHA_CLAIMS : [];
   });
 
   useEffect(() => {
@@ -116,10 +45,10 @@ export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({
       if (saved) {
         setClaims(JSON.parse(saved));
       } else {
-        setClaims(isGuest ? INITIAL_CLAIMS : []);
+        setClaims(isGuest ? INITIAL_SHA_CLAIMS : []);
       }
     } catch (e) {
-      setClaims(isGuest ? INITIAL_CLAIMS : []);
+      setClaims(isGuest ? INITIAL_SHA_CLAIMS : []);
     }
 
     // Backend full-stack claims sync
@@ -154,7 +83,7 @@ export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({
   const [newDiagnosis, setNewDiagnosis] = useState('');
   const [newIcdCode, setNewIcdCode] = useState('');
   const [newTariffCode, setNewTariffCode] = useState('OUTPATIENT-01');
-  const [newTariffName, setNewTariffName] = useState('Outpatient Consultation');
+  const [newTariffName] = useState('Outpatient Consultation');
   const [newAmount, setNewAmount] = useState('');
 
   const handleFixIssue = (claim: Claim) => {
@@ -311,7 +240,7 @@ export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({
         <div className="p-4 rounded-md bg-surface-container-lowest border border-outline-variant/20">
           <span className="text-xs font-medium text-on-surface-variant">Total Batch Claims</span>
           <div className="text-2xl font-bold text-on-surface font-mono mt-2">
-            {isGuest ? (184 + (claims.length - INITIAL_CLAIMS.length)) : claims.length}
+            {isGuest ? (184 + (claims.length - INITIAL_SHA_CLAIMS.length)) : claims.length}
           </div>
           <p className="text-xs text-on-surface-variant mt-1">
             KES {isGuest ? (5420000 + (totalClaimsValue - 170500)).toLocaleString() : totalClaimsValue.toLocaleString()} total value

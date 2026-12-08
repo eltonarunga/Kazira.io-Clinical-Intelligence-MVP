@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shield, Eye, Database, Server, UserCheck, Lock, FileCheck2, Mail } from 'lucide-react';
+import { Shield, Database, Server, UserCheck, Lock, FileCheck2, Mail } from 'lucide-react';
 
 export const PrivacyPolicy: React.FC = () => (
   <div className="space-y-6 text-on-surface" id="privacy-policy-content">

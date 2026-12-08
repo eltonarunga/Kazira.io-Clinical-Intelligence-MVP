@@ -1,26 +1,15 @@
 import React from 'react';
 
-interface KaziraLogoProps {
+/**
+ * Kazira Clinical Intelligence Official Emblem
+ * Shield, caduceus serpent coils, and upward recovery trend arrow.
+ */
+export const KaziraEmblem: React.FC<{
   size?: number;
   className?: string;
-  showText?: boolean;
-  textColor?: string;
-  variant?: 'emblem' | 'full' | 'monogram' | 'wordmark';
-}
-
-/**
- * Kazira Clinical Intelligence Official Logo & Emblem
- * Faithfully re-creates the shield, caduceus serpent coils,
- * upward recovery trend arrow, and authoritative healthcare emblem.
- */
-export const KaziraEmblem: React.FC<{ 
-  size?: number; 
-  className?: string;
-  color?: string;
-  gapColor?: string;
-}> = ({ 
-  size = 48, 
-  className = '' 
+}> = ({
+  size = 48,
+  className = ''
 }) => {
   return (
     <svg 
@@ -122,115 +111,4 @@ export const KaziraEmblem: React.FC<{
   );
 };
 
-/**
- * Kazira Official Monogram
- * "The A has no crossbar. Kazira shows the gap."
- * Solid open 'A' geometry with the dashed red gap line marking unbilled revenue.
- */
-export const KaziraMonogram: React.FC<{
-  size?: number;
-  className?: string;
-  color?: string;
-  gapColor?: string;
-  animated?: boolean;
-}> = ({
-  size = 40,
-  className = '',
-  color = 'currentColor',
-  gapColor = '#C4372A',
-  animated = true
-}) => {
-  return (
-    <svg 
-      width={size} 
-      height={size} 
-      viewBox="0 0 60 60" 
-      fill="none" 
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-      role="img"
-      aria-label="Kazira Monogram: Open A showing the revenue gap"
-    >
-      {/* Solid Open 'A' Letterform */}
-      <path 
-        d="M24 6H36L56 54H43L30 20L17 54H4Z" 
-        fill={color} 
-      />
-      {/* Dashed Gap Bar in Leak Red */}
-      <path 
-        className={animated ? 'dash' : undefined}
-        d="M18 42H42" 
-        stroke={gapColor} 
-        strokeWidth="3.5" 
-        strokeLinecap="round"
-        fill="none" 
-        strokeDasharray="6 5"
-      />
-    </svg>
-  );
-};
-
-export const KaziraWordmark: React.FC<{
-  width?: number | string;
-  height?: number | string;
-  className?: string;
-  color?: string;
-}> = ({
-  width = 160,
-  height = 'auto',
-  className = '',
-  color = 'currentColor'
-}) => {
-  return (
-    <svg 
-      width={width}
-      height={height}
-      viewBox="60 515 670 140" 
-      role="img" 
-      aria-label="Kazira wordmark" 
-      fill={color}
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-    >
-      <path d="M68 527H90V640H68Z"/>
-      <path d="M146 527H170L124 580L173 640H146L105 590Q100 582 106 575Z"/>
-      <path d="M226 527H251L299 640H275L237 549L201 640H180Z"/>
-      <path d="M317 527H405V547L341 622H404V640H315V622L380 544L317 546Z"/>
-      <path d="M437 527H459V640H437Z"/>
-      <path d="M494 527H548Q584 527 584 561Q584 585 558 595L590 640H564L532 594H514V578H540Q560 575 560 561Q560 547 545 546H514V640H494Z"/>
-      <path d="M645 527H670L718 640H694L656 549L620 640H599Z"/>
-    </svg>
-  );
-};
-
-export const KaziraLogo: React.FC<KaziraLogoProps> = ({
-  size = 32,
-  className = '',
-  showText = false,
-  textColor = 'text-on-surface',
-  variant = 'emblem'
-}) => {
-  if (variant === 'wordmark') {
-    return <KaziraWordmark width={size * 4} className={className} />;
-  }
-
-  if (variant === 'full' || showText) {
-    return (
-      <div className={`inline-flex items-center gap-2.5 ${className}`}>
-        <KaziraEmblem size={size} />
-        <div className={`flex flex-col text-left leading-none select-none ${textColor}`}>
-          <span className="font-head text-base sm:text-lg font-bold tracking-tight text-on-surface">Kazira</span>
-          <span className="text-[9px] font-sans font-semibold tracking-wider text-on-surface-variant uppercase mt-0.5">Clinical Intelligence</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (variant === 'monogram') {
-    return <KaziraMonogram size={size} className={className} />;
-  }
-
-  return <KaziraEmblem size={size} className={className} />;
-};
-
-export default KaziraLogo;
+export default KaziraEmblem;

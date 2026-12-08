@@ -4,7 +4,8 @@ import {
   reconcileProceduresAgainstInvoices,
   PerformedProcedure,
   BilledInvoice,
-  buildVerifiedDeterministicSummary
+  buildVerifiedDeterministicSummary,
+  exportReconciliationToCsv
 } from '../utils/deterministicBilling';
 
 describe('Deterministic Billing Reconciliation Engine', () => {
@@ -238,4 +239,109 @@ describe('Deterministic Billing Reconciliation Engine', () => {
     assert.equal(result.unbilledItems.length, 0);
     assert.equal(result.generatedDebtItems.length, 0);
   });
+
+  it('should accurately detect uncollected patient co-payment gaps in multi-payer split billing', () => {
+    const procedures: PerformedProcedure[] = [
+      {
+        id: 'PROC-COPAY-01',
+        patientPseudonym: 'ANON-PAT-701',
+        procedureCode: 'MED-CONS-01',
+        procedureName: 'Specialist Physician Consultation',
+        standardTariffKes: 5000,
+        department: 'Outpatient',
+        doctorName: 'Dr. Jane Kerubo',
+        encounterDate: '2026-09-20'
+      }
+    ];
+
+    // Insurer paid KES 4,000, but patient co-pay of KES 1,000 was uncollected
+    const invoices: BilledInvoice[] = [
+      {
+        id: 'INV-COPAY-101',
+        patientPseudonym: 'ANON-PAT-701',
+        procedureCode: 'MED-CONS-01',
+        billedAmountKes: 4000,
+        status: 'invoiced',
+        copayAmountKes: 1000,
+        insurancePaidKes: 4000,
+        insurerName: 'Jubilee Health Insurance',
+        invoiceRef: 'INV-JUB-092'
+      }
+    ];
+
+    const result = reconcileProceduresAgainstInvoices(procedures, invoices);
+
+    assert.equal(result.totalProceduresPerformed, 1);
+    assert.equal(result.totalPotentialRevenueKes, 5000);
+    assert.equal(result.totalBilledRevenueKes, 4000);
+    assert.equal(result.totalUnbilledRevenueKes, 1000);
+    assert.equal(result.copayGapsCount, 1);
+    assert.equal(result.totalCopayGapKes, 1000);
+    assert.equal(result.unbilledItems[0].gapType, 'Uncollected Patient Co-pay');
+    assert.equal(result.generatedDebtItems[0].gapType, 'Uncollected Patient Co-pay');
+    assert.equal(result.generatedDebtItems[0].insurer, 'Jubilee Health Insurance');
+  });
+
+  it('should parse encounter dates resiliently across DD/MM/YYYY, ISO, and irregular formats', () => {
+    const procedures: PerformedProcedure[] = [
+      {
+        id: 'PROC-DATE-1',
+        patientPseudonym: 'ANON-PAT-801',
+        procedureCode: 'RAD-01',
+        procedureName: 'Chest X-Ray',
+        standardTariffKes: 3500,
+        department: 'Radiology',
+        doctorName: 'Dr. Amina Mutua',
+        encounterDate: '15/09/2026' // Kenyan DD/MM/YYYY
+      },
+      {
+        id: 'PROC-DATE-2',
+        patientPseudonym: 'ANON-PAT-802',
+        procedureCode: 'LAB-01',
+        procedureName: 'Urinalysis',
+        standardTariffKes: 1200,
+        department: 'Laboratory',
+        doctorName: 'Dr. Kevin Omondi',
+        encounterDate: 'invalid-date-string' // Irregular
+      }
+    ];
+
+    const result = reconcileProceduresAgainstInvoices(procedures, []);
+
+    assert.equal(result.generatedDebtItems.length, 2);
+    // Verified DD/MM/YYYY converted to valid ISO YYYY-MM-DD
+    assert.equal(result.generatedDebtItems[0].datePerformed, '2026-09-15');
+    assert.ok(result.generatedDebtItems[0].daysOutstanding >= 1);
+    assert.ok(!isNaN(result.generatedDebtItems[0].daysOutstanding));
+
+    // Fallback date should not produce NaN
+    assert.ok(result.generatedDebtItems[1].daysOutstanding >= 1);
+    assert.ok(!isNaN(result.generatedDebtItems[1].daysOutstanding));
+  });
+
+  it('should generate a compliant audit-grade CSV reconciliation report', () => {
+    const procedures: PerformedProcedure[] = [
+      {
+        id: 'PROC-CSV-1',
+        patientPseudonym: 'ANON-PAT-901',
+        procedureCode: 'SURG-01',
+        procedureName: 'Appendectomy',
+        standardTariffKes: 85000,
+        department: 'Theatre',
+        doctorName: 'Dr. Kevin Omondi',
+        encounterDate: '2026-09-22'
+      }
+    ];
+
+    const result = reconcileProceduresAgainstInvoices(procedures, []);
+    const csv = (exportReconciliationToCsv as any)(result, 'MFL #14920');
+
+    assert.ok(csv.includes('Kazira Clinical Intelligence - Deterministic Billing Reconciliation Report'));
+    assert.ok(csv.includes('MFL #14920'));
+    assert.ok(csv.includes('ANON-PAT-901'));
+    assert.ok(csv.includes('Appendectomy'));
+    assert.ok(csv.includes('85000'));
+    assert.ok(csv.includes('Theatre'));
+  });
 });
+

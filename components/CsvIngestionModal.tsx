@@ -25,6 +25,7 @@ import {
   CSVParseResult 
 } from '../utils/csvParser';
 import { DebtItem } from '../types';
+import { downloadCsvContent } from '../utils/exportCsv';
 
 interface CsvIngestionModalProps {
   isOpen: boolean;
@@ -107,15 +108,7 @@ export const CsvIngestionModal: React.FC<CsvIngestionModalProps> = ({
   };
 
   const handleDownloadTemplate = (content: string, filename: string) => {
-    const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadCsvContent(filename, content);
     onShowToast('Template Downloaded', `Saved ${filename} to your computer.`, 'info');
   };
 

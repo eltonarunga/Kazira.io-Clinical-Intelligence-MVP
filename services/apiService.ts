@@ -32,19 +32,23 @@ export interface SystemStatus {
   timestamp: string;
 }
 
+export function getAuthHeaders(targetFacilityCode?: string): Record<string, string> {
+  const token = safeStorage.getItem('kazira_auth_token');
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json'
+  };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  if (targetFacilityCode) {
+    headers['x-target-facility'] = targetFacilityCode;
+  }
+  return headers;
+}
+
 export class ApiService {
-  private getHeaders(isGuest: boolean = true, targetFacilityCode?: string): Record<string, string> {
-    const token = safeStorage.getItem('kazira_auth_token');
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json'
-    };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    if (targetFacilityCode) {
-      headers['x-target-facility'] = targetFacilityCode;
-    }
-    return headers;
+  private getHeaders(_isGuest: boolean = true, targetFacilityCode?: string): Record<string, string> {
+    return getAuthHeaders(targetFacilityCode);
   }
 
   // Authentication via Verified Firebase ID Token
@@ -147,6 +151,28 @@ export class ApiService {
     return { success: false };
   }
 
+  // Export Deterministic Billing Reconciliation as CSV
+  public async exportReconciliationCsv(
+    procedures: any[],
+    invoices: any[] = [],
+    isGuest: boolean = true,
+    facilityCode?: string
+  ): Promise<string> {
+    try {
+      const res = await fetch('/api/reconcile/export-csv', {
+        method: 'POST',
+        headers: this.getHeaders(isGuest, facilityCode),
+        body: JSON.stringify({ procedures, invoices })
+      });
+      if (res.ok) {
+        return await res.text();
+      }
+    } catch (e) {
+      console.warn('[ApiService] Export reconciliation CSV request notice:', e);
+    }
+    return '';
+  }
+
   // Fetch Registered Profiles from Server
   public async fetchRegisteredProfiles(): Promise<UserProfile[]> {
     try {
@@ -226,7 +252,6 @@ export class ApiService {
   }
 
   public async saveDebtItem(item: DebtItem, isGuest: boolean = true, facilityCode?: string): Promise<DebtItem> {
-    const cacheKey = isGuest ? 'kazira_guest_debts' : `kazira_real_debts_${facilityCode || 'MFL #14920'}`;
     try {
       const res = await fetch('/api/debts', {
         method: 'POST',
@@ -450,6 +475,10 @@ export class ApiService {
       throw new Error(err.error || 'Failed to dispatch SMS notification');
     }
     return await res.json();
+  }
+
+  public async sendSMS(recipient: string, message: string, category?: string) {
+    return this.dispatchSMS(recipient, message, category);
   }
 
   // ==========================================

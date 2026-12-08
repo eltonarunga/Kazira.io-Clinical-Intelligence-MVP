@@ -1,26 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { OnboardingStep } from '../types';
+import { OnboardingStep, Language } from '../types';
 import { 
   ShieldCheck, 
   FileText, 
   Zap, 
-  RefreshCw, 
   BarChart3, 
-  ClipboardCheck, 
-  Search, 
   AlertTriangle, 
   CheckCircle2,
   X,
   ArrowRight,
   ArrowLeft,
-  Lock,
-  Upload,
-  ShieldAlert,
-  Sparkles,
-  Building2,
-  Check
+  Lock
 } from 'lucide-react';
-import { translations, Language } from '../utils/translations';
 import { safeStorage } from '../utils/storage';
 
 interface OnboardingProps {
@@ -121,15 +112,10 @@ export const Onboarding: React.FC<OnboardingProps> = ({
 }) => {
   const currentIndex = STEP_ORDER.indexOf(currentStep);
   const totalSteps = STEP_ORDER.length;
-  const t = translations[lang];
 
   // DPIA Verification state specifically for compliance step
   const [dpiaChecked, setDpiaChecked] = useState(() => {
     return safeStorage.getItem('kazira_dpia_verified') === 'true';
-  });
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadedFile, setUploadedFile] = useState<string | null>(() => {
-    return safeStorage.getItem('kazira_dpia_filename');
   });
 
   useEffect(() => {
@@ -161,17 +147,6 @@ export const Onboarding: React.FC<OnboardingProps> = ({
   const handleDpiaCheckChange = (checked: boolean) => {
     setDpiaChecked(checked);
     safeStorage.setItem('kazira_dpia_verified', checked ? 'true' : 'false');
-  };
-
-  const simulateDpiaUpload = () => {
-    setIsUploading(true);
-    setTimeout(() => {
-      setIsUploading(false);
-      setUploadedFile("KDPA_DPIA_CERTIFICATE_REG_4839.pdf");
-      safeStorage.setItem('kazira_dpia_filename', "KDPA_DPIA_CERTIFICATE_REG_4839.pdf");
-      setDpiaChecked(true);
-      safeStorage.setItem('kazira_dpia_verified', 'true');
-    }, 1200);
   };
 
   return (

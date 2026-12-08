@@ -18,6 +18,7 @@
 - [x] SMS report delivery and clinician reminders via Africa's Talking gateway.
 - [x] Manual CSV & Hospital PMS batch ingestion with automated HMAC pseudonymisation.
 - [x] Pre-flight SHA claims adjudication engine with tariff cap and ICD-10 validation.
+- [x] Gemini for Healthcare agent architecture integration (Skills for clinical/revenue workflows, unified connectors, open model routing, verifiable citations, human oversight sign-off).
 - [ ] Secure Letter of Support / MoU with a primary county MoH.
 
 ## Phase 3: Scale (Months 9-18)

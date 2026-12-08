@@ -11,12 +11,6 @@ export function sanitizeInput(input: string): string {
     .trim();
 }
 
-export function sanitizePhone(phone: string): string {
-  if (!phone) return '';
-  // Clean phone to E.164 Kenyan format or standard digits
-  return phone.replace(/[^0-9+]/g, '');
-}
-
 export function validateKesAmount(val: number | string): number {
   const num = typeof val === 'string' ? parseFloat(val.replace(/,/g, '')) : val;
   if (isNaN(num) || num < 0) return 0;

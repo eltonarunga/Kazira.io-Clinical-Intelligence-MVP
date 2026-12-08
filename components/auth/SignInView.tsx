@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { 
   ShieldCheck, 
   ArrowRight, 
-  Building2, 
   AlertCircle, 
   Hospital, 
   Compass, 
@@ -11,9 +10,6 @@ import {
   Moon, 
   Database,
   Lock,
-  Layers,
-  Sparkles,
-  FileCheck2,
   CheckCircle2
 } from 'lucide-react';
 import { UserProfile, FacilityType } from '../../types';

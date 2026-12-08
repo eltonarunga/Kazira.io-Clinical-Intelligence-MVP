@@ -4,6 +4,65 @@ All notable changes to the Kazira.io project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.12.1] - 2026-12-08
+
+### Dead & Duplicate Code Cleanup
+- **Removed 17 Unreachable Legacy Files & Artifacts:**
+  - Deleted unused v1 views/components (`BrandLogo`, `Dashboard`, `DataInputGuide`, `DebtReceivablesList`, `GovernmentDashboard`, `RecoveryLogbook`, `ReportContent`, `ComplianceView`, `AcceptableUsePolicy`, `ServerStatusModal`).
+  - Deleted legacy client-only services and utilities (`dhis2Service`, `fhirService`, `smsService`, `kdpaMasking`, `translations`) superseded by backend gateways and `types.ts`.
+  - Removed leftover SSR dump (`rendered.html`) and unreferenced static logo (`public/kazira-logo.svg`).
+- **Consolidated Duplicated Logic & Data:**
+  - Replaced the duplicate `INITIAL_CLAIMS` dataset in `ShaClaimsView` with `INITIAL_SHA_CLAIMS` from `types.ts` and standardized storage access on `safeStorage`.
+  - Extracted shared `downloadCsvContent` helper in `utils/exportCsv.ts` and reused it across `CsvIngestionModal` and `OverviewRecoveryView`.
+  - Extracted shared `getAuthHeaders` helper in `services/apiService.ts` and reused it in `services/geminiService.ts`.
+  - Reused shared `sanitizeInput` in `server/security.ts`, removed dead password hashing helpers, and simplified 5/6-part token verification.
+  - Removed duplicate `benefit_out_of_pocket` union member from `HealthcareSkillId` and unused `ClinicData`/`IntegrationStatus` types.
+- **Pruned Unused Exports, Props, CSS & Imports:**
+  - Trimmed unused copied props from `AppHeader` and `Sidebar`, unused logo variants from `KaziraLogo`, unused Firestore query helpers, unused constants, unused legacy CSS rules in `index.css`, and all unused TypeScript imports/locals across live files.
+
+## [2.12.0] - 2026-11-11
+
+### Gemini for Healthcare Agent & Skills Architecture Integration
+- **Full Architecture Porting of Google's Gemini for Healthcare (Preview Nov 10, 2026):**
+  - **Component 1: Skills for Healthcare Work (`server/healthcareSkills.ts`, `types.ts`):**
+    - `longitudinal_timeline`: Synthesizes fragmented EHR records, theatre notes, lab panels, and cashier counterfoils into a unified chronological patient timeline highlighting active problems, allergies, and medication/procedural discrepancies.
+    - `pre_appointment_prep`: Auto-prepares comprehensive patient charts before specialist clinic visits or surgical procedures (flags interval events, current meds, outstanding lab panels, missing consents, and unverified biometric pre-auth tokens).
+    - `prior_auth_appeals`: Assembles audit-ready prior authorization packets strictly aligned to payer policy (SHA Gazette & private insurers) and drafts clinical appeal letters grounded in verifiable EMR timestamps when claims are denied.
+    - `policy_coverage_review`: Checks incoming procedures and claim batches against Kenya Gazette Vol. CXXVI No. 112 benefit schedules and private insurer guidelines, organizing findings for medical reviewers.
+    - `benefit_and_out_of_pocket`: Explains member benefits, calculates patient out-of-pocket copayments (KES), checks annual deductibles, and verifies network coverage directly from SHIF/ECCIF/PCF criteria.
+  - **Component 2: Connectors to Clinical, Financial & Operational Systems (`server/healthcareSkills.ts`, `IntegrationsView.tsx`):**
+    - Established unified context library without bulk data migration across 6 key domains:
+      * EHRs: KenyaEMR / OpenMRS FHIR R4, Enterprise EHR Bridge (Epic & Oracle Health SMART on FHIR read-only).
+      * Claims & Eligibility: SHA National Claims Clearinghouse, Private Insurer EDI Gateway (Jubilee, AAR, CIC).
+      * Terminology: Clinical Terminology (WHO ICD-10 & IMO Health TS FHIR), KEML registry.
+      * Coverage & Reference: Kenya Gazette Vol. CXXVI No. 112, KMHFL Master Facility List Registry.
+      * Guidelines & Evidence: MoH Kenya Clinical Management Guidelines, EvidenceVue.
+      * Workflows & Productivity: Africa's Talking Transactional SMS Gateway, Safaricom Daraja M-Pesa STK Push.
+  - **Component 3: Open Healthcare Partner Ecosystem:**
+    - Standardized extension model supporting MoH DHIS2 National Data Warehouse, County Health Management Teams, and digital health implementers.
+  - **Component 4: Secure Governed Platform with Open Model Choice (`AiAuditView.tsx`, `server/healthcareSkills.ts`):**
+    - Centralized policy management with KDPA 2019 / HIPAA governance.
+    - Open Model Choice routing: Frontier `gemini-3.8-flash` for complex clinical reasoning & appeals, `gemini-2.5-flash` for fast routine workflows & chart prep, and `gemini-2.5-pro` for mathematical audit.
+    - Verifiable clinical citations binding every recommendation to exact source document timestamps and systems.
+    - Mandatory Human Oversight & Clinical Sign-Off Gate requiring clinician approval before ledger mutation or claims filing.
+  - **Comprehensive Unit Test Suite (`tests/healthcareSkills.test.ts`):**
+    - Added 5 unit tests validating the catalog, connectors, skill execution traces, citations, and copay calculations (13 total passing unit tests).
+
+## [2.11.8] - 2026-10-28
+
+### Billing Reconciliation & Full-Stack Reliability
+- **Multi-Payer Split Billing & Patient Co-payment Reconciliation (`utils/deterministicBilling.ts`, `tests/`):**
+  - Expanded `reconcileProceduresAgainstInvoices` engine to identify uncollected patient co-payments and deductibles (`copayAmountKes`, `insurancePaidKes`, `insurerName`) distinct from standard tariff underbilling.
+  - Implemented `parseSafeEncounterDate` with robust support for Kenyan encounter date formats (`DD/MM/YYYY`, `DD-MM-YYYY`, ISO timestamps) with non-NaN `daysOutstanding` fallback calculations.
+  - Added `exportReconciliationToCsv` producing audit-grade, KDPA 2019 compliant CSV reconciliation summaries with ranked department and practitioner leakage breakdowns.
+  - Expanded automated test suite in `tests/deterministicBilling.test.ts` from 5 to 8 passing tests (100% pass rate).
+- **Executive Recovery Dashboard Priority Queue Integration (`OverviewRecoveryView.tsx`, `App.tsx`):**
+  - Wired `onUpdateDebt` callback into `OverviewRecoveryView.tsx`, ensuring that clicking "Mark Resolved" on real items in the Priority Recovery Queue immediately synchronizes the active facility ledger, updates the recovery logbook, and recalculates live revenue recovery totals.
+  - Integrated automated SMS alert dispatching (`apiService.sendSMS`) for patient payment reminders and clinician unbilled procedure documentation notifications with server audit trail logging.
+- **Server API Reconciliation CSV Export (`server.ts`, `services/apiService.ts`):**
+  - Mounted `POST /api/reconcile/export-csv` endpoint for facility financial accountants and hospital auditors to download verified deterministic billing reconciliation reports.
+  - Added `apiService.exportReconciliationCsv` client helper with token-authorized tenant binding.
+
 ## [2.11.7] - 2026-10-07
 
 ### Deployment & Cloud Container Port Configuration

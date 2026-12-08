@@ -34,20 +34,30 @@ Kazira Clinical Intelligence is an audited, mission-critical financial analytics
   - Supervisory roles (`county_health`, `moh`) granted regulatory oversight access across facilities.
 - **Health System Connectors:**
   - KenyaEMR / OpenMRS HL7 FHIR R4 encounter ingestion.
+  - Enterprise EHR SMART on FHIR read-only gateway (Epic & Oracle Health bridge).
+  - Social Health Authority (SHA) National Claims Clearinghouse.
+  - Clinical Terminology (WHO ICD-10 & IMO Health TS FHIR).
+  - Kenya Gazette Vol. CXXVI No. 112 Statutory Tariff Registry.
   - MoH DHIS2 aggregate claims reporting gateway.
   - Africa's Talking transactional SMS alert dispatcher (+254 Kenyan numbers).
+  - Safaricom Daraja M-Pesa STK push for real-time patient co-pay settlement.
   - Manual CSV & hospital PMS file upload with automated HMAC masking.
 
 ## 4. Key Functional Modules
-- **Overview & Recovery Dashboard:** Executive KES financial KPIs, weekly billing vs. care delivery trend chart, priority unbilled recovery queue, clinician reminder dispatch.
+- **Overview & Recovery Dashboard:** Executive KES financial KPIs, weekly billing vs. care delivery trend chart, Gemini Healthcare Agent quick-access banner, priority unbilled recovery queue, clinician reminder dispatch.
 - **Unbilled Gap Receivables Ledger:** Interactive clinical receivables management, inline status updates (`pending`, `collected`, `dismissed`, `escalated`), CSV batch ingestion, and single gap recording.
 - **Social Health Authority (SHA) Claims Adjudication:** Pre-submission verification, tariff cap validation, ICD-10 omission checks, pre-auth verification, and batch portal submission.
-- **AI Dual-Loop Audit View:** Dual-model narrative synthesis, verification audit logs, structured metric breakdown, and raw ground-truth telemetry inspection.
-- **Ecosystem Integrations Hub:** Live ping diagnostics for KenyaEMR FHIR, MoH DHIS2, Safaricom Daraja M-Pesa, and Africa's Talking SMS.
+- **Gemini Healthcare Agent & Clinical Skills Studio (`ai_audit`):**
+  - **5 Domain-Expert Skills:** Longitudinal patient timeline synthesis, pre-procedure preparation, prior-auth dossier & appeals generation, payer policy & tariff review, benefit & out-of-pocket copay determination.
+  - **Open Model Choice:** Dynamic routing across Gemini 3.8 Flash (frontier reasoning), Gemini 2.5 Flash (fast execution), and Gemini 2.5 Pro (mathematical verifier).
+  - **Verifiable Clinical Citations:** Exact timestamped bindings to source records (KenyaEMR, PACS, LIS, Kenya Gazette).
+  - **Human Oversight & Sign-Off Gate:** Explicit practitioner sign-off before committing items to the facility ledger.
+  - **Deterministic Dual-Loop Audit:** Stage 1 Narrative -> Stage 2 Math Verification -> Stage 3 Structured Metrics.
+- **Ecosystem Integrations Hub:** Live ping diagnostics and connector status for KenyaEMR FHIR, MoH DHIS2, Safaricom Daraja M-Pesa, SHA Clearinghouse, and Africa's Talking SMS.
 - **Practitioner Profile & Sovereign Settings:** Credential governance, active tenant facility overview, notification preferences, and session termination.
 - **Cross-Screen Ergonomics:** Fully optimized for mobile (360px–480px), tablet, laptop, and ultrawide displays with accessible touch targets ($\ge 44\text{px}$) and touch-scrollable tables.
 
 ## 5. Automated Verification & Quality Assurance
-- **Deterministic Unit Test Suite:** `npm test` runs 5 comprehensive test cases covering zero-leakage parity, underbilled tariffs, completely unbilled procedures, and complex clinical shifts with zero failures.
+- **Deterministic Unit Test Suite:** `npm test` runs 13 comprehensive unit tests covering deterministic billing reconciliation (8 tests) and Gemini for Healthcare Agent skills execution, citations, and copay calculations (5 tests) with 100% pass rate.
 - **Static Type Checking:** `npm run lint` (`tsc --noEmit`) validates strict TypeScript typing with zero errors.
-- **Production Build Compilation:** `npm run build` bundles React SPA and Node.js server.
+- **Production Build Compilation:** `npm run build` bundles React SPA and Node.js server with dynamic port binding support.

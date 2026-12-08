@@ -12,11 +12,10 @@ import {
   ChevronDown,
   Sun,
   Moon,
-  Building,
   Check
 } from 'lucide-react';
 import { NavTab, UserProfile } from '../types';
-import { KaziraMonogram, KaziraEmblem } from './KaziraLogo';
+import { KaziraEmblem } from './KaziraLogo';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -27,22 +26,12 @@ interface SidebarProps {
   activeProfile: UserProfile;
   profiles?: UserProfile[];
   onSwitchProfile?: (profile: UserProfile) => void;
-  onSignInAsGuest?: () => void;
   onSignOut?: () => void;
   onNavigateToProfile?: () => void;
-  onRestartOnboarding?: () => void;
-  serverOnline?: boolean | null;
-  onOpenServerStatus?: () => void;
   onOpenSettings?: () => void;
   onToggleHistory?: () => void;
-  onOpenFaq?: () => void;
-  onOpenDataVault?: () => void;
   onOpenCsvIngestion?: () => void;
-  onTriggerAudit?: () => void;
-  isAuditing?: boolean;
-  onShowToast?: (title: string, msg: string, type?: 'success' | 'warn' | 'info' | 'sms' | 'audit') => void;
   historyCount?: number;
-  recoveredTotal?: string;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
 }
@@ -72,7 +61,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'overview', label: 'Dashboard', icon: <TrendingUp size={18} /> },
     { id: 'debts', label: 'Unbilled Gaps', icon: <FileSpreadsheet size={18} /> },
     { id: 'sha_claims', label: 'Insurance & SHA', icon: <ShieldCheck size={18} /> },
-    { id: 'ai_audit', label: 'AI Audit', icon: <Cpu size={18} /> },
+    { id: 'ai_audit', label: 'AI Audit & Skills', icon: <Cpu size={18} /> },
     { id: 'integrations', label: 'Integrations', icon: <Network size={18} /> },
   ];
 

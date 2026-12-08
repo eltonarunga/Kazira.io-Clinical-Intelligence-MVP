@@ -2,14 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { 
   PlusCircle, 
   Send, 
-  ShieldCheck, 
   Search, 
   CheckCircle2, 
   X, 
   Download,
-  FileSpreadsheet,
-  AlertCircle,
-  Check
+  FileSpreadsheet
 } from 'lucide-react';
 import { DebtItem } from '../../types';
 import { exportDebtsToCsv } from '../../utils/exportCsv';

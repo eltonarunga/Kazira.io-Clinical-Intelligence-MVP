@@ -1,16 +1,12 @@
-import { MetricSummary } from '../types';
-import { safeStorage } from '../utils/storage';
-
-const getClientHeaders = (): Record<string, string> => {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json'
-  };
-  const token = safeStorage.getItem('kazira_auth_token');
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-  return headers;
-};
+import { 
+  MetricSummary,
+  HealthcareSkillExecutionRequest, 
+  HealthcareSkillExecutionResult, 
+  HealthcareSkillDefinition, 
+  EcosystemConnector,
+  HumanSignOffStatus 
+} from '../types';
+import { getAuthHeaders as getClientHeaders } from './apiService';
 
 export const generateNarrativeReport = async (data: string): Promise<string> => {
   const response = await fetch('/api/ai/narrative', {
@@ -68,5 +64,99 @@ export const extractMetrics = async (data: string): Promise<MetricSummary> => {
     procedureMix: [],
     practitionerPerformance: []
   };
+};
+
+// ==========================================
+// GEMINI FOR HEALTHCARE AGENT & SKILLS METHODS
+// ==========================================
+
+export const executeHealthcareSkill = async (
+  request: HealthcareSkillExecutionRequest
+): Promise<HealthcareSkillExecutionResult> => {
+  const response = await fetch('/api/ai/healthcare-skills/execute', {
+    method: 'POST',
+    headers: getClientHeaders(),
+    body: JSON.stringify(request)
+  });
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.error || `Server error (${response.status}) executing healthcare agent skill.`);
+  }
+
+  const result = await response.json();
+  return result.result;
+};
+
+export const getHealthcareSkillsCatalog = async (): Promise<{
+  skills: HealthcareSkillDefinition[];
+  availableModels: string[];
+  governanceFramework: string;
+}> => {
+  const response = await fetch('/api/ai/healthcare-skills/catalog', {
+    headers: getClientHeaders()
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to fetch healthcare skills catalog (${response.status}).`);
+  }
+
+  return response.json();
+};
+
+export const getHealthcareConnectors = async (): Promise<{
+  connectors: EcosystemConnector[];
+  totalConnected: number;
+}> => {
+  const response = await fetch('/api/ai/healthcare-skills/connectors', {
+    headers: getClientHeaders()
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to fetch healthcare connectors (${response.status}).`);
+  }
+
+  return response.json();
+};
+
+export const signOffHealthcareSkill = async (
+  id: string,
+  status: HumanSignOffStatus,
+  reviewerNotes?: string,
+  reviewerName?: string,
+  reviewerRole?: string,
+  commitToLedger: boolean = true
+): Promise<any> => {
+  const response = await fetch('/api/ai/healthcare-skills/sign-off', {
+    method: 'POST',
+    headers: getClientHeaders(),
+    body: JSON.stringify({
+      id,
+      status,
+      reviewerNotes,
+      reviewerName,
+      reviewerRole,
+      commitToLedger
+    })
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to record clinical sign-off (${response.status}).`);
+  }
+
+  return response.json();
+};
+
+export const getHealthcareSkillHistory = async (): Promise<HealthcareSkillExecutionResult[]> => {
+  const response = await fetch('/api/ai/healthcare-skills/history', {
+    headers: getClientHeaders()
+  });
+
+  if (!response.ok) {
+    return [];
+  }
+
+  const data = await response.json();
+  return data.history || [];
 };
 

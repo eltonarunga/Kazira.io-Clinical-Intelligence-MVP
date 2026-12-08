@@ -6,32 +6,15 @@ import {
   LogOut
 } from 'lucide-react';
 import { UserProfile, NavTab } from '../types';
-import { KaziraMonogram, KaziraEmblem } from './KaziraLogo';
+import { KaziraEmblem } from './KaziraLogo';
 
 export interface AppHeaderProps {
   onToggleMobileSidebar: () => void;
   activeProfile: UserProfile;
-  profiles?: UserProfile[];
-  onSwitchProfile?: (profile: UserProfile) => void;
-  onSignInAsGuest?: () => void;
   onSignOut?: () => void;
   onNavigateToProfile: () => void;
   onNavigateHome?: () => void;
   activeTab?: NavTab;
-  onRestartOnboarding?: () => void;
-  serverOnline?: boolean | null;
-  onOpenServerStatus?: () => void;
-  onOpenSettings?: () => void;
-  onToggleHistory?: () => void;
-  onOpenFaq?: () => void;
-  onOpenDataVault?: () => void;
-  onOpenCsvIngestion?: () => void;
-  onTriggerAudit?: () => void;
-  isAuditing?: boolean;
-  onShowToast?: (title: string, msg: string, type?: 'success' | 'warn' | 'info' | 'sms' | 'audit') => void;
-  historyCount?: number;
-  recoveredTotal?: string;
-  shaPendingTotal?: string;
   isDesktopSidebarOpen?: boolean;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;

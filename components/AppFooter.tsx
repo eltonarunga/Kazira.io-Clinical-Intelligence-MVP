@@ -1,13 +1,10 @@
 import React from 'react';
 import { 
-  ShieldCheck, 
   HelpCircle, 
-  Lock, 
   Phone, 
   Mail, 
   Database, 
   MessageSquareQuote,
-  Sparkles,
   Building2,
   CheckCircle2
 } from 'lucide-react';
@@ -39,13 +36,6 @@ export const AppFooter: React.FC<AppFooterProps> = ({
   const cleanMfl = activeProfile.facilityCode
     ? activeProfile.facilityCode.replace(/^(MFL\s*#?\s*)+/i, 'MFL #')
     : 'MFL #14920';
-
-  const facilityTypeLabel = activeProfile.isGuest
-    ? 'Sandbox Evaluator'
-    : activeProfile.facilityType === 'private'
-    ? 'Private RCM Facility'
-    : 'Public / Faith-Based Facility';
-
   return (
     <footer id="app-institutional-footer" className="w-full border-t border-outline-variant/20 bg-surface-container-lowest/90 backdrop-blur-xs py-6 sm:py-8 mt-auto text-on-surface-variant transition-colors">
       <div className="w-full max-w-[1520px] mx-auto px-4 sm:px-gutter-desktop space-y-6">

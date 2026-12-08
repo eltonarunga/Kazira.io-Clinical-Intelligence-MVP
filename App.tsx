@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Toaster, toast } from 'sonner';
 import { 
   History, 
@@ -6,24 +6,20 @@ import {
   Trash2, 
   ChevronRight
 } from 'lucide-react';
-import { AppStatus, ReportOutput, OnboardingStep, DebtItem, RecoveryLogEntry, BaselineConfig, NavTab, UserProfile, MetricSummary } from './types';
+import { AppStatus, ReportOutput, OnboardingStep, DebtItem, RecoveryLogEntry, NavTab, UserProfile, MetricSummary, Language } from './types';
 import { DEFAULT_CLINIC_DATA } from './constants';
-import { INITIAL_DEBT_ITEMS, INITIAL_RECOVERY_ENTRIES, DEFAULT_BASELINE_CONFIG } from './constants/sampleDebts';
+import { INITIAL_DEBT_ITEMS, INITIAL_RECOVERY_ENTRIES } from './constants/sampleDebts';
 import { PROFILES, DEFAULT_PROFILE, GUEST_PROFILE } from './constants/profiles';
 import { generateNarrativeReport, auditReport, extractMetrics } from './services/geminiService';
 import { processClinicData } from './utils/dataPipeline';
 import { trackEvent, trackPageView } from './utils/analytics';
-import { translations, Language } from './utils/translations';
 import { safeStorage } from './utils/storage';
 import { getInitialTheme, applyTheme, Theme } from './utils/theme';
 import { apiService } from './services/apiService';
 import { 
   signOutFirebase, 
-  saveDebtToFirestore, 
-  fetchDebtsFromFirestore,
-  auth
+  saveDebtToFirestore
 } from './services/firebase';
-import { onAuthStateChanged } from 'firebase/auth';
 import ErrorBoundary from './components/ErrorBoundary';
 import CookieConsent from './components/CookieConsent';
 import Onboarding from './components/Onboarding';
@@ -44,12 +40,10 @@ import { NotFoundView } from './components/views/NotFoundView';
 const Modal = lazy(() => import('./components/Modal'));
 const TermsOfService = lazy(() => import('./components/TermsOfService'));
 const PrivacyPolicy = lazy(() => import('./components/PrivacyPolicy'));
-const AcceptableUsePolicy = lazy(() => import('./components/AcceptableUsePolicy'));
 const DataProcessingAgreement = lazy(() => import('./components/DataProcessingAgreement'));
 const FeedbackWidget = lazy(() => import('./components/FeedbackWidget'));
 const DataManagement = lazy(() => import('./components/DataManagement'));
 const Settings = lazy(() => import('./components/Settings'));
-const ServerStatusModal = lazy(() => import('./components/ServerStatusModal'));
 const FaqModal = lazy(() => import('./components/FaqModal'));
 const CsvIngestionModal = lazy(() => import('./components/CsvIngestionModal'));
 
@@ -68,10 +62,9 @@ export const App: React.FC = () => {
 
   // Core Data States
   const [status, setStatus] = useState<AppStatus>(AppStatus.IDLE);
-  const [lang, setLang] = useState<Language>(() => {
+  const [lang] = useState<Language>(() => {
     return (safeStorage.getItem('kazira_lang') as Language) || 'en';
   });
-  const t = translations[lang];
 
   // Theme Management (Primarily White default with Dark Mode option)
   const [theme, setTheme] = useState<Theme>(() => getInitialTheme());
@@ -92,7 +85,6 @@ export const App: React.FC = () => {
   };
 
   const [report, setReport] = useState<ReportOutput | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   // Authentication State
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -156,12 +148,10 @@ export const App: React.FC = () => {
   const [isTermsOpen, setIsTermsOpen] = useState(false);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isFaqOpen, setIsFaqOpen] = useState(false);
-  const [isAupOpen, setIsAupOpen] = useState(false);
   const [isDpaOpen, setIsDpaOpen] = useState(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
   const [isDataManagementOpen, setIsDataManagementOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isServerStatusOpen, setIsServerStatusOpen] = useState(false);
   const [isCsvIngestOpen, setIsCsvIngestOpen] = useState(false);
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -216,17 +206,6 @@ export const App: React.FC = () => {
       console.warn('[App] Session bootstrap note:', err);
     });
   }, []);
-
-  // Baseline Comparison Config State
-  const [baselineConfig, setBaselineConfig] = useState<BaselineConfig>(() => {
-    const storedWeeks = safeStorage.getItem('kazira_baseline_weeks');
-    const storedRate = safeStorage.getItem('kazira_baseline_rate');
-    return {
-      ...DEFAULT_BASELINE_CONFIG,
-      baselineWeeks: storedWeeks ? Number(storedWeeks) : 12,
-      preKaziraLeakageRateKes: storedRate ? Number(storedRate) : 380000
-    };
-  });
 
   // Unified Toast Helper (Single Notification Pipeline)
   const showCustomToast = (
@@ -370,11 +349,6 @@ export const App: React.FC = () => {
     setOnboardingStep('HIDDEN');
   };
 
-  const handleRestartOnboarding = () => {
-    setOnboardingStep('WELCOME');
-    showCustomToast('Guided Tour Started', 'Reviewing core revenue recovery & compliance workflows.', 'info');
-  };
-
   const isCurrentGuest = Boolean(activeProfile.isGuest);
   const currentFacilityCode = activeProfile.facilityCode || '14920';
 
@@ -499,12 +473,6 @@ export const App: React.FC = () => {
       }
     });
 
-    apiService.fetchBaselineConfig(isCurrentGuest, currentFacilityCode).then(serverBaseline => {
-      if (serverBaseline) {
-        setBaselineConfig(serverBaseline);
-      }
-    });
-
     let savedHistory = [];
     try {
       const stored = safeStorage.getItem('kazira_history');
@@ -527,7 +495,7 @@ export const App: React.FC = () => {
       overview: 'Overview & Revenue Recovery | Kazira Clinical Intelligence',
       debts: 'Unbilled Gap Ledger & Receivables | Kazira Clinical Intelligence',
       sha_claims: 'Social Health Authority (SHA) Claims | Kazira Clinical Intelligence',
-      ai_audit: 'Deterministic AI Audit Engine | Kazira Clinical Intelligence',
+      ai_audit: 'Gemini Healthcare Agent & Skills Studio | Kazira Clinical Intelligence',
       integrations: 'KenyaEMR & MoH DHIS2 Gateways | Kazira Clinical Intelligence',
       profile: 'Practitioner Profile & Security | Kazira Clinical Intelligence',
     };
@@ -671,26 +639,12 @@ export const App: React.FC = () => {
           activeProfile={activeProfile}
           profiles={[...PROFILES, ...registeredProfiles]}
           onSwitchProfile={handleSwitchProfile}
-          onSignInAsGuest={handleSignInAsGuest}
           onSignOut={handleSignOut}
           onNavigateToProfile={() => setActiveTab('profile')}
-          onRestartOnboarding={handleRestartOnboarding}
-          serverOnline={serverOnline}
-          onOpenServerStatus={() => setIsServerStatusOpen(true)}
           onOpenSettings={() => setIsSettingsOpen(true)}
           onToggleHistory={() => setShowHistory(!showHistory)}
-          onOpenFaq={() => setIsFaqOpen(true)}
-          onOpenDataVault={() => setIsDataManagementOpen(true)}
           onOpenCsvIngestion={() => setIsCsvIngestOpen(true)}
-          onTriggerAudit={handleTriggerAudit}
-          isAuditing={isAuditing}
-          onShowToast={showCustomToast}
           historyCount={history.length}
-          recoveredTotal={
-            activeProfile.isGuest 
-              ? "KES 3,420,000" 
-              : `KES ${debts.filter(d => d.status === 'collected').reduce((sum, d) => sum + (d.amountCollectedKes || d.estimatedKes), 0).toLocaleString()}`
-          }
           theme={theme}
           onToggleTheme={handleToggleTheme}
         />
@@ -721,6 +675,7 @@ export const App: React.FC = () => {
                 isGuest={isCurrentGuest}
                 activeProfile={activeProfile}
                 onOpenCsvIngestion={() => setIsCsvIngestOpen(true)}
+                onUpdateDebt={handleUpdateDebt}
               />
             )}
 
@@ -878,10 +833,6 @@ export const App: React.FC = () => {
             <FaqModal onClose={() => setIsFaqOpen(false)} />
           </Modal>
 
-          <Modal isOpen={isAupOpen} onClose={() => setIsAupOpen(false)} title="Acceptable Use Policy">
-            <AcceptableUsePolicy />
-          </Modal>
-
           <Modal isOpen={isDpaOpen} onClose={() => setIsDpaOpen(false)} title="Data Processing Agreement (KDPA 2019)">
             <DataProcessingAgreement />
           </Modal>
@@ -901,11 +852,6 @@ export const App: React.FC = () => {
           <Modal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} title="System Settings">
             <Settings onClose={() => setIsSettingsOpen(false)} onThemeChanged={setTheme} />
           </Modal>
-
-          <ServerStatusModal 
-            isOpen={isServerStatusOpen} 
-            onClose={() => setIsServerStatusOpen(false)} 
-          />
 
           {isCsvIngestOpen && (
             <CsvIngestionModal

@@ -95,7 +95,7 @@ Return a JSON object with the following structure:
 `;
 
 
-export const PRIVATE_CLINIC_DATA = `# PRIVATE CLINIC DATA - Nairobi West Medical Centre (Week 25)
+export const DEFAULT_CLINIC_DATA = `# PRIVATE CLINIC DATA - Nairobi West Medical Centre (Week 25)
 ## Revenue & Financial Leakage
 - Total revenue collected this week: KES 1,840,000 (↓ 11.5% vs KES 2,080,000 last week)
 - Unbilled procedures / revenue leakage detected: KES 310,000 (14.4% unbilled variance)
@@ -123,35 +123,4 @@ export const PRIVATE_CLINIC_DATA = `# PRIVATE CLINIC DATA - Nairobi West Medical
 - Patient Identity PII Status: 100% Pseudonymised via SHA-256 Token Masking
 - DPIA Certificate Ref: KDPA/REG/2026/8942
 `;
-
-export const PUBLIC_FACILITY_CLINIC_DATA = `# PUBLIC / FAITH-BASED FACILITY DATA - Sub-County Level 4 Hospital (MFL-28341)
-## Social Health Authority (SHA) Claims & Submissions
-- SHA Aggregate Claims Volume: 412 claims generated this week
-- Total SHA Reimbursable Claim Value: KES 2,890,000
-- SHA Claims Submitted to DHIS2 Gateway: 380 claims (92.2% submission rate)
-- Pending / Rejected SHA Claims: 32 claims (KES 245,000 value at risk)
-- Primary Rejection Causes: Missing SHA Beneficiary Number (18), Unmatched MFL Facility Code (8), Coding Mismatch (6)
-
-## Facility Utilization & Patient Encounters
-- Total Patient Encounters (OpenMRS/KenyaEMR FHIR): 640 encounters
-- Outpatient Care Encounters: 480
-- Maternal & Primary Health Encounters: 110
-- Inpatient Admissions: 50
-- Facility Bed Capacity Utilization: 88.5%
-
-## SHA Procedure Breakdown
-- Primary Care Consultations: 320 encounters @ KES 1,500 = KES 480,000
-- Antenatal & Maternal Health Services: 95 procedures @ KES 4,500 = KES 427,500
-- Immunization & Child Health: 110 visits @ KES 800 = KES 88,000
-- Inpatient Medical Days: 180 bed-days @ KES 3,500 = KES 630,000
-- Essential Diagnostic Panels: 240 tests @ KES 1,800 = KES 432,000
-- Chronic Disease Management (Hypertension/Diabetes): 120 consultations @ KES 2,200 = KES 264,000
-
-## Public Health Oversight & Data Protection
-- KDPA 2019 DPIA Status: HARD STOP VERIFIED (Cert: KDPA_DPIA_CERTIFICATE_REG_4839.pdf)
-- DHIS2 Integration Status: Active Sync Ready
-- Anonymization Protocol: HL7 FHIR Anonymised Bundle Standard
-`;
-
-export const DEFAULT_CLINIC_DATA = PRIVATE_CLINIC_DATA;
 

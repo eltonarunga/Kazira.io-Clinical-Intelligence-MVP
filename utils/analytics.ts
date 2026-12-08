@@ -76,13 +76,8 @@ export const trackPageView = (tab: string) => {
   trackEvent('page_view', { tab });
 };
 
-export const trackCtaClick = (ctaName: string, source: string) => {
-  trackEvent('cta_clicked', { ctaName, source });
-};
-
 export default {
   trackEvent,
   trackPageView,
-  trackCtaClick,
   isAnalyticsPermitted
 };

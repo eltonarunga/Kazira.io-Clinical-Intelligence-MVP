@@ -4,7 +4,6 @@ import {
   GoogleAuthProvider, 
   signInWithPopup, 
   signOut as fbSignOut, 
-  onAuthStateChanged,
   User 
 } from 'firebase/auth';
 import { 
@@ -12,13 +11,9 @@ import {
   doc, 
   getDoc, 
   setDoc, 
-  collection, 
-  getDocs, 
-  getDocFromServer,
-  query,
-  limit
+  getDocFromServer
 } from 'firebase/firestore';
-import { UserProfile, DebtItem, ShaClaim } from '../types';
+import { UserProfile, DebtItem } from '../types';
 import firebaseConfig from '../firebase-applet-config.json';
 
 // Initialize Firebase App
@@ -182,56 +177,5 @@ export async function saveDebtToFirestore(facilityCode: string, debt: DebtItem):
     await setDoc(doc(db, 'facilities', cleanFac, 'debts', debt.id), debt, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-/**
- * Fetch debts for a facility tenant from Firestore
- */
-export async function fetchDebtsFromFirestore(facilityCode: string): Promise<DebtItem[]> {
-  const cleanFac = facilityCode.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const path = `facilities/${cleanFac}/debts`;
-  try {
-    const q = query(collection(db, 'facilities', cleanFac, 'debts'), limit(100));
-    const snap = await getDocs(q);
-    const items: DebtItem[] = [];
-    snap.forEach(docSnap => {
-      items.push(docSnap.data() as DebtItem);
-    });
-    return items;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
-}
-
-/**
- * Save SHA claim to facility tenant partition in Firestore
- */
-export async function saveClaimToFirestore(facilityCode: string, claim: ShaClaim): Promise<void> {
-  const cleanFac = facilityCode.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const path = `facilities/${cleanFac}/claims/${claim.id}`;
-  try {
-    await setDoc(doc(db, 'facilities', cleanFac, 'claims', claim.id), claim, { merge: true });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-/**
- * Fetch SHA claims for a facility tenant from Firestore
- */
-export async function fetchClaimsFromFirestore(facilityCode: string): Promise<ShaClaim[]> {
-  const cleanFac = facilityCode.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const path = `facilities/${cleanFac}/claims`;
-  try {
-    const q = query(collection(db, 'facilities', cleanFac, 'claims'), limit(100));
-    const snap = await getDocs(q);
-    const items: ShaClaim[] = [];
-    snap.forEach(docSnap => {
-      items.push(docSnap.data() as ShaClaim);
-    });
-    return items;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
   }
 }

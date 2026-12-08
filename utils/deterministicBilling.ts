@@ -20,7 +20,7 @@ export interface PerformedProcedure {
   standardTariffKes: number;
   department: string;       // e.g. "Radiology", "Theatre", "Laboratory", "Pharmacy"
   doctorName: string;
-  encounterDate: string;    // YYYY-MM-DD
+  encounterDate: string;    // YYYY-MM-DD or ISO / DD/MM/YYYY
   notes?: string;
 }
 
@@ -33,6 +33,9 @@ export interface BilledInvoice {
   status: 'paid' | 'invoiced' | 'pending' | 'rejected' | 'unbilled';
   invoiceRef?: string;
   encounterDate?: string;
+  copayAmountKes?: number;
+  insurancePaidKes?: number;
+  insurerName?: string;
 }
 
 export interface DepartmentLeakageSummary {
@@ -60,9 +63,11 @@ export interface ReconciliationResult {
   unbilledProceduresCount: number;
   underbilledProceduresCount: number;
   fullyBilledProceduresCount: number;
+  totalCopayGapKes: number;
+  copayGapsCount: number;
   unbilledItems: Array<{
     procedure: PerformedProcedure;
-    gapType: 'Completely Unbilled' | 'Underbilled Variance';
+    gapType: 'Completely Unbilled' | 'Underbilled Variance' | 'Uncollected Patient Co-pay';
     unbilledAmountKes: number;
     matchingInvoice?: BilledInvoice;
   }>;
@@ -72,10 +77,49 @@ export interface ReconciliationResult {
 }
 
 /**
- * Normalizes strings for robust matching (removes punctuation, lowercases)
+ * Normalizes strings for robust matching (removes punctuation, lowercases, handles whitespace)
  */
 function normalizeKey(str: string): string {
   return str.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Safely parses an encounter date string into ISO YYYY-MM-DD and computes positive days outstanding.
+ * Handles ISO timestamps, YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY, and unparseable fallbacks without NaN.
+ */
+export function parseSafeEncounterDate(dateStr?: string): { formattedDate: string; daysOutstanding: number } {
+  const fallback = new Date().toISOString().split('T')[0];
+  if (!dateStr || typeof dateStr !== 'string' || !dateStr.trim()) {
+    return { formattedDate: fallback, daysOutstanding: 1 };
+  }
+
+  const trimmed = dateStr.trim();
+  let parsed: Date | null = null;
+
+  // Check DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmyMatch) {
+    const day = parseInt(dmyMatch[1], 10);
+    const month = parseInt(dmyMatch[2], 10) - 1;
+    const year = parseInt(dmyMatch[3], 10);
+    parsed = new Date(year, month, day);
+  } else {
+    const attempt = new Date(trimmed);
+    if (!isNaN(attempt.getTime())) {
+      parsed = attempt;
+    }
+  }
+
+  if (!parsed || isNaN(parsed.getTime())) {
+    return { formattedDate: fallback, daysOutstanding: 1 };
+  }
+
+  const now = Date.now();
+  const diffDays = Math.floor((now - parsed.getTime()) / (1000 * 60 * 60 * 24));
+  const daysOutstanding = Math.max(1, isNaN(diffDays) ? 1 : diffDays);
+  const formattedDate = parsed.toISOString().split('T')[0];
+
+  return { formattedDate, daysOutstanding };
 }
 
 /**
@@ -92,6 +136,8 @@ export function reconcileProceduresAgainstInvoices(
   let unbilledProceduresCount = 0;
   let underbilledProceduresCount = 0;
   let fullyBilledProceduresCount = 0;
+  let totalCopayGapKes = 0;
+  let copayGapsCount = 0;
 
   const unbilledItems: ReconciliationResult['unbilledItems'] = [];
   const generatedDebtItems: DebtItem[] = [];
@@ -164,7 +210,10 @@ export function reconcileProceduresAgainstInvoices(
       for (const cand of patientMatches) {
         if (!matchedInvoiceIds.has(cand.id)) {
           const nameMatches = cand.procedureName && normalizeKey(cand.procedureName) === normalizeKey(proc.procedureName);
-          const dateMatches = cand.encounterDate && cand.encounterDate === proc.encounterDate;
+          const dateMatches = cand.encounterDate && (
+            cand.encounterDate === proc.encounterDate ||
+            parseSafeEncounterDate(cand.encounterDate).formattedDate === parseSafeEncounterDate(proc.encounterDate).formattedDate
+          );
           if (nameMatches || dateMatches) {
             matchedInvoice = cand;
             matchedInvoiceIds.add(cand.id);
@@ -173,6 +222,8 @@ export function reconcileProceduresAgainstInvoices(
         }
       }
     }
+
+    const { formattedDate, daysOutstanding } = parseSafeEncounterDate(proc.encounterDate);
 
     // Analyze billing status
     if (!matchedInvoice || matchedInvoice.status === 'unbilled' || matchedInvoice.billedAmountKes <= 0) {
@@ -194,18 +245,19 @@ export function reconcileProceduresAgainstInvoices(
       generatedDebtItems.push({
         id: `DEBT-AUTO-${proc.id}`,
         patientRef: proc.patientPseudonym,
-        datePerformed: proc.encounterDate,
+        datePerformed: formattedDate,
         procedureName: proc.procedureName,
         gapType: 'Unbilled Procedure',
         estimatedKes: tariff,
-        daysOutstanding: Math.max(1, Math.floor((Date.now() - new Date(proc.encounterDate).getTime()) / (1000 * 60 * 60 * 24)) || 1),
+        daysOutstanding,
         status: 'pending',
         attribution: 'kazira_flagged',
         department: dept,
-        doctorName: proc.doctorName
+        doctorName: proc.doctorName,
+        insurer: matchedInvoice?.insurerName || 'Out-of-Pocket'
       });
     } else if (matchedInvoice.billedAmountKes < tariff) {
-      // Underbilled procedure (partial fee billed, difference uncaptured)
+      // Underbilled procedure or Uncollected Co-payment
       const diffKes = tariff - matchedInvoice.billedAmountKes;
       underbilledProceduresCount += 1;
       totalBilledRevenueKes += matchedInvoice.billedAmountKes;
@@ -215,9 +267,23 @@ export function reconcileProceduresAgainstInvoices(
       doctorMap[doctor].unbilledCount += 1;
       doctorMap[doctor].unbilledKes += diffKes;
 
+      // Identify whether discrepancy is specifically an uncollected patient co-payment
+      const isCopayGap = Boolean(
+        matchedInvoice.copayAmountKes &&
+        matchedInvoice.copayAmountKes > 0 &&
+        matchedInvoice.copayAmountKes === diffKes
+      );
+
+      if (isCopayGap) {
+        totalCopayGapKes += diffKes;
+        copayGapsCount += 1;
+      }
+
+      const gapCategory = isCopayGap ? 'Uncollected Patient Co-pay' : 'Underbilled Variance';
+
       unbilledItems.push({
         procedure: proc,
-        gapType: 'Underbilled Variance',
+        gapType: gapCategory,
         unbilledAmountKes: diffKes,
         matchingInvoice: matchedInvoice
       });
@@ -225,15 +291,16 @@ export function reconcileProceduresAgainstInvoices(
       generatedDebtItems.push({
         id: `DEBT-UNDER-${proc.id}`,
         patientRef: proc.patientPseudonym,
-        datePerformed: proc.encounterDate,
-        procedureName: `${proc.procedureName} (Underbilled Tariff Variance)`,
-        gapType: 'Underbilled Procedure Item',
+        datePerformed: formattedDate,
+        procedureName: `${proc.procedureName} (${isCopayGap ? 'Uncollected Patient Co-pay' : 'Underbilled Tariff Variance'})`,
+        gapType: isCopayGap ? 'Uncollected Patient Co-pay' : 'Underbilled Procedure Item',
         estimatedKes: diffKes,
-        daysOutstanding: Math.max(1, Math.floor((Date.now() - new Date(proc.encounterDate).getTime()) / (1000 * 60 * 60 * 24)) || 1),
+        daysOutstanding,
         status: 'pending',
         attribution: 'kazira_flagged',
         department: dept,
-        doctorName: proc.doctorName
+        doctorName: proc.doctorName,
+        insurer: matchedInvoice.insurerName || 'Private Insurer'
       });
     } else {
       // Fully billed
@@ -247,9 +314,10 @@ export function reconcileProceduresAgainstInvoices(
     ? Number(((totalUnbilledRevenueKes / totalPotentialRevenueKes) * 100).toFixed(2))
     : 0;
 
-  // Finalize department breakdown
+  // Finalize department breakdown sorted by highest unbilled leakage
   const departmentBreakdown: Record<string, DepartmentLeakageSummary> = {};
-  for (const [deptName, stats] of Object.entries(deptMap)) {
+  const sortedDepts = Object.entries(deptMap).sort((a, b) => b[1].unbilledKes - a[1].unbilledKes);
+  for (const [deptName, stats] of sortedDepts) {
     const lPct = stats.potentialKes > 0
       ? Number(((stats.unbilledKes / stats.potentialKes) * 100).toFixed(2))
       : 0;
@@ -263,9 +331,10 @@ export function reconcileProceduresAgainstInvoices(
     };
   }
 
-  // Finalize doctor breakdown
+  // Finalize doctor breakdown sorted by highest unbilled leakage
   const practitionerBreakdown: Record<string, PractitionerLeakageSummary> = {};
-  for (const [docName, stats] of Object.entries(doctorMap)) {
+  const sortedDocs = Object.entries(doctorMap).sort((a, b) => b[1].unbilledKes - a[1].unbilledKes);
+  for (const [docName, stats] of sortedDocs) {
     practitionerBreakdown[docName] = {
       doctorName: docName,
       unbilledCount: stats.unbilledCount,
@@ -283,6 +352,8 @@ export function reconcileProceduresAgainstInvoices(
     unbilledProceduresCount,
     underbilledProceduresCount,
     fullyBilledProceduresCount,
+    totalCopayGapKes,
+    copayGapsCount,
     unbilledItems,
     departmentBreakdown,
     practitionerBreakdown,
@@ -295,7 +366,7 @@ export function reconcileProceduresAgainstInvoices(
  * guaranteeing the model only receives deterministic ground-truth numbers.
  */
 export function buildVerifiedDeterministicSummary(result: ReconciliationResult): string {
-  return [
+  const lines = [
     `DETERMINISTIC GROUND TRUTH (VERIFIED PROCEDURE AUDIT):`,
     `- Total Procedures Performed: ${result.totalProceduresPerformed}`,
     `- Total Potential Revenue: KES ${result.totalPotentialRevenueKes.toLocaleString()}`,
@@ -304,7 +375,14 @@ export function buildVerifiedDeterministicSummary(result: ReconciliationResult):
     `- Clinical Revenue Leakage Rate: ${result.leakagePercentage}%`,
     `- Unbilled Procedures Count: ${result.unbilledProceduresCount}`,
     `- Underbilled Tariff Discrepancies Count: ${result.underbilledProceduresCount}`,
-    `- Fully Reconciled Procedures Count: ${result.fullyBilledProceduresCount}`,
+    `- Fully Reconciled Procedures Count: ${result.fullyBilledProceduresCount}`
+  ];
+
+  if (result.copayGapsCount > 0) {
+    lines.push(`- Uncollected Patient Co-pays: KES ${result.totalCopayGapKes.toLocaleString()} across ${result.copayGapsCount} encounters`);
+  }
+
+  lines.push(
     `\nDEPARTMENT BREAKDOWN:`,
     ...Object.values(result.departmentBreakdown).map(
       d => `  * ${d.department}: KES ${d.unbilledKes.toLocaleString()} unbilled across ${d.unbilledCount} procedures (${d.leakagePercentage}% leakage)`
@@ -313,5 +391,61 @@ export function buildVerifiedDeterministicSummary(result: ReconciliationResult):
     ...Object.values(result.practitionerBreakdown).map(
       p => `  * ${p.doctorName}: KES ${p.unbilledKes.toLocaleString()} unbilled (${p.unbilledCount} items)`
     )
-  ].join('\n');
+  );
+
+  return lines.join('\n');
+}
+
+/**
+ * Generates an audit-grade CSV export formatted for hospital CFOs and internal auditors.
+ * Strictly compliant with KDPA 2019 pseudonymisation principles.
+ */
+export function exportReconciliationToCsv(result: ReconciliationResult, facilityCode: string = 'MFL #14920'): string {
+  const lines: string[] = [];
+  lines.push(`"Kazira Clinical Intelligence - Deterministic Billing Reconciliation Report"`);
+  lines.push(`"Facility Code:","${facilityCode}"`);
+  lines.push(`"Report Generated:","${new Date().toISOString()}"`);
+  lines.push(`"Total Procedures:","${result.totalProceduresPerformed}"`);
+  lines.push(`"Total Potential Revenue (KES):","${result.totalPotentialRevenueKes}"`);
+  lines.push(`"Total Invoiced Revenue (KES):","${result.totalBilledRevenueKes}"`);
+  lines.push(`"Total Unbilled Leakage (KES):","${result.totalUnbilledRevenueKes}"`);
+  lines.push(`"Revenue Leakage Rate:","${result.leakagePercentage}%"`);
+  lines.push(`"Completely Unbilled Count:","${result.unbilledProceduresCount}"`);
+  lines.push(`"Underbilled Tariff Variance Count:","${result.underbilledProceduresCount}"`);
+  if (result.copayGapsCount > 0) {
+    lines.push(`"Uncollected Co-pays Count:","${result.copayGapsCount}"`);
+    lines.push(`"Uncollected Co-pays (KES):","${result.totalCopayGapKes}"`);
+  }
+  lines.push(``);
+  lines.push(`"UNBILLED & DISCREPANT PROCEDURES"`);
+  lines.push(`"Procedure ID","Patient Ref (KDPA Pseudonym)","Encounter Date","Procedure Code","Procedure Name","Department","Doctor","Tariff (KES)","Gap Type","Unbilled Variance (KES)","Invoice Ref"`);
+  for (const item of result.unbilledItems) {
+    lines.push([
+      `"${item.procedure.id}"`,
+      `"${item.procedure.patientPseudonym}"`,
+      `"${item.procedure.encounterDate}"`,
+      `"${item.procedure.procedureCode}"`,
+      `"${item.procedure.procedureName.replace(/"/g, '""')}"`,
+      `"${item.procedure.department}"`,
+      `"${item.procedure.doctorName}"`,
+      item.procedure.standardTariffKes,
+      `"${item.gapType}"`,
+      item.unbilledAmountKes,
+      `"${item.matchingInvoice?.invoiceRef || 'N/A'}"`
+    ].join(','));
+  }
+  lines.push(``);
+  lines.push(`"DEPARTMENT LEAKAGE SUMMARY"`);
+  lines.push(`"Department","Unbilled Count","Unbilled (KES)","Total Procedures","Potential (KES)","Leakage %"`);
+  for (const dept of Object.values(result.departmentBreakdown)) {
+    lines.push([
+      `"${dept.department}"`,
+      dept.unbilledCount,
+      dept.unbilledKes,
+      dept.totalProcedures,
+      dept.potentialKes,
+      `"${dept.leakagePercentage}%"`
+    ].join(','));
+  }
+  return lines.join('\n');
 }

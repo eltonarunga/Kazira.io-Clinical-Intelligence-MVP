@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { sanitizeInput } from '../utils/sanitize';
 
 // =========================================================================
 // 1. RATE LIMITING MIDDLEWARE (Sliding Window in Memory)
@@ -103,17 +104,9 @@ export function applySecurityHeaders(req: Request, res: Response, next: NextFunc
 // =========================================================================
 // 3. INPUT SANITIZATION (Anti-XSS & Payload Stripping)
 // =========================================================================
-export function sanitizeString(val: string): string {
-  if (typeof val !== 'string') return '';
-  return val
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/[<>]/g, (char) => (char === '<' ? '&lt;' : '&gt;'))
-    .trim();
-}
-
 export function sanitizePayload<T>(input: T): T {
   if (typeof input === 'string') {
-    return sanitizeString(input) as unknown as T;
+    return sanitizeInput(input) as unknown as T;
   }
   if (Array.isArray(input)) {
     return input.map(item => sanitizePayload(item)) as unknown as T;
@@ -178,15 +171,6 @@ function resolveAuthSecret(): string {
 const AUTH_SECRET = resolveAuthSecret();
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours validity
 
-export function hashPassword(password: string, salt: string = AUTH_SECRET): string {
-  return crypto.createHmac('sha256', salt).update(password).digest('hex');
-}
-
-export function verifyPassword(provided: string, expectedHash: string, salt: string = AUTH_SECRET): boolean {
-  const providedHash = hashPassword(provided, salt);
-  return crypto.timingSafeEqual(Buffer.from(providedHash), Buffer.from(expectedHash));
-}
-
 export function generateSessionToken(userId: string, role: string, facilityCode?: string): string {
   const timestamp = Date.now();
   const safeFacility = (facilityCode || '').replace(/:/g, '_');
@@ -205,32 +189,26 @@ export function verifySessionToken(token: string): {
   try {
     const decoded = Buffer.from(token, 'base64').toString('utf-8');
     const parts = decoded.split(':');
-    
+
     // Support 6-part token (with facility) and legacy 5-part token (without facility)
-    if (parts.length === 6) {
-      const [userId, role, facilityCode, timestampStr, nonce, signature] = parts;
-      const raw = `${userId}:${role}:${facilityCode}:${timestampStr}:${nonce}`;
-      const expectedSig = crypto.createHmac('sha256', AUTH_SECRET).update(raw).digest('hex');
+    if (parts.length !== 5 && parts.length !== 6) {
+      return { valid: false };
+    }
 
-      if (crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
-        const timestamp = parseInt(timestampStr, 10);
-        if (Date.now() - timestamp > SESSION_TTL_MS) {
-          return { valid: false, expired: true };
-        }
-        return { valid: true, userId, role, facilityCode: facilityCode || undefined };
-      }
-    } else if (parts.length === 5) {
-      const [userId, role, timestampStr, nonce, signature] = parts;
-      const raw = `${userId}:${role}:${timestampStr}:${nonce}`;
-      const expectedSig = crypto.createHmac('sha256', AUTH_SECRET).update(raw).digest('hex');
+    const signature = parts[parts.length - 1];
+    const raw = parts.slice(0, -1).join(':');
+    const expectedSig = crypto.createHmac('sha256', AUTH_SECRET).update(raw).digest('hex');
 
-      if (crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
-        const timestamp = parseInt(timestampStr, 10);
-        if (Date.now() - timestamp > SESSION_TTL_MS) {
-          return { valid: false, expired: true };
-        }
-        return { valid: true, userId, role };
+    const sigBuf = Buffer.from(signature);
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
+      const [userId, role] = parts;
+      const facilityCode = parts.length === 6 ? parts[2] || undefined : undefined;
+      const timestamp = parseInt(parts[parts.length - 3], 10);
+      if (Date.now() - timestamp > SESSION_TTL_MS) {
+        return { valid: false, expired: true };
       }
+      return { valid: true, userId, role, facilityCode };
     }
   } catch {
     // Malformed token

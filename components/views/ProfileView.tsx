@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
 import { 
   User, 
-  Building, 
   ShieldCheck, 
   Mail, 
   Phone, 
-  Lock, 
   CheckCircle2, 
   LogOut, 
   UserCheck, 
@@ -13,13 +11,7 @@ import {
   Bell, 
   Server, 
   Save, 
-  ArrowRight, 
-  Sparkles,
-  Award,
-  FileCheck,
-  Smartphone,
-  ExternalLink,
-  Cpu
+  Award
 } from 'lucide-react';
 import { UserProfile, UserRole } from '../../types';
 import { DEFAULT_PROFILE } from '../../constants/profiles';

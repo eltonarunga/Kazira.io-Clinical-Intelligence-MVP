@@ -8,14 +8,14 @@ import {
   applySecurityHeaders,
   createRateLimiter,
   sanitizePayload,
-  hashPassword,
   generateSessionToken,
   verifySessionToken,
   requireAuth
 } from './server/security';
 import {
   reconcileProceduresAgainstInvoices,
-  buildVerifiedDeterministicSummary
+  buildVerifiedDeterministicSummary,
+  exportReconciliationToCsv
 } from './utils/deterministicBilling';
 import {
   verifyFirebaseIdToken,
@@ -23,6 +23,11 @@ import {
   adminDb,
   isFirestoreAdminAvailable
 } from './server/firebaseAdmin';
+import {
+  HEALTHCARE_SKILLS_CATALOG,
+  ECOSYSTEM_CONNECTORS,
+  executeHealthcareSkill
+} from './server/healthcareSkills';
 
 function getTenantContext(req: Request) {
   const user = (req as any).user;
@@ -398,6 +403,117 @@ async function startServer() {
   });
 
   // ==========================================
+  // GEMINI FOR HEALTHCARE AGENT & SKILLS API
+  // ==========================================
+  app.get('/api/ai/healthcare-skills/catalog', (req: Request, res: Response) => {
+    res.json({
+      success: true,
+      skills: HEALTHCARE_SKILLS_CATALOG,
+      availableModels: ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'],
+      governanceFramework: 'KDPA 2019 / HIPAA Aligned',
+      previewLaunchedDate: '2026-11-10'
+    });
+  });
+
+  app.get('/api/ai/healthcare-skills/connectors', (req: Request, res: Response) => {
+    res.json({
+      success: true,
+      connectors: ECOSYSTEM_CONNECTORS,
+      totalConnected: ECOSYSTEM_CONNECTORS.filter(c => c.status === 'connected' || c.status === 'nominal').length
+    });
+  });
+
+  app.post('/api/ai/healthcare-skills/execute', async (req: Request, res: Response) => {
+    try {
+      const payload = sanitizePayload(req.body);
+      const { skillId, patientRef, clinicalData, modelChoice, customDirectives } = payload;
+      const { isGuest, facilityCode } = getTenantContext(req);
+
+      if (!skillId) {
+        res.status(400).json({ error: 'Missing "skillId" parameter.' });
+        return;
+      }
+
+      const overrideKey = (req.headers['x-gemini-api-key'] as string) || undefined;
+      const executionResult = await executeHealthcareSkill(
+        {
+          skillId,
+          patientRef: patientRef || 'ANON-PAT-9811',
+          clinicalData,
+          modelChoice: modelChoice || 'gemini-3.8-flash',
+          customDirectives,
+          isGuest,
+          facilityCode
+        },
+        overrideKey
+      );
+
+      // Persist to store history
+      serverStore.addHealthcareSkillResult(executionResult, isGuest, facilityCode);
+
+      res.json({ success: true, result: executionResult });
+    } catch (err: any) {
+      console.error('[API /api/ai/healthcare-skills/execute] Error:', err);
+      res.status(500).json({ error: err.message || 'Failed to execute healthcare agent skill.' });
+    }
+  });
+
+  app.get('/api/ai/healthcare-skills/history', (req: Request, res: Response) => {
+    const { isGuest, facilityCode } = getTenantContext(req);
+    const history = serverStore.getHealthcareSkillResults(isGuest, facilityCode);
+    res.json({ success: true, history });
+  });
+
+  app.post('/api/ai/healthcare-skills/sign-off', (req: Request, res: Response) => {
+    try {
+      const { id, status, reviewerNotes, reviewerRole, reviewerName, commitToLedger } = sanitizePayload(req.body);
+      const { isGuest, facilityCode } = getTenantContext(req);
+
+      if (!id || !status) {
+        res.status(400).json({ error: 'Missing "id" or "status" in sign-off request.' });
+        return;
+      }
+
+      const updated = serverStore.updateHealthcareSkillSignOff(
+        id,
+        {
+          status,
+          reviewedBy: reviewerName || 'Attending Physician',
+          reviewerRole: reviewerRole || 'Lead Clinical Reviewer',
+          reviewerNotes: reviewerNotes || 'Approved with human oversight.',
+          reviewedAt: new Date().toISOString()
+        },
+        isGuest,
+        facilityCode
+      );
+
+      // If approved and has unbilled items, optionally commit them directly to the facility's debt ledger!
+      if (status === 'approved' && commitToLedger && updated?.unbilledOrUnderbilledItems) {
+        const debtItemsToCommit = updated.unbilledOrUnderbilledItems.map((item, idx) => ({
+          id: `REC-SKILL-${Date.now()}-${idx}`,
+          patientRef: updated.patientRef,
+          procedureName: item.item,
+          datePerformed: new Date().toISOString().split('T')[0],
+          gapType: 'Healthcare Agent Identified Gap',
+          estimatedKes: item.estimatedKes,
+          insurer: 'SHA',
+          daysOutstanding: 1,
+          status: 'pending' as const,
+          attribution: 'kazira_flagged' as const,
+          icd10Code: item.tariffCode || 'CLIN-SKILL-01',
+          notes: `Identified by Gemini for Healthcare skill: ${updated.skillTitle} (Citation Audit: ${updated.auditTrailId})`
+        }));
+        serverStore.addDebtsBatch(debtItemsToCommit, isGuest, facilityCode);
+      }
+
+      res.json({ success: true, updated });
+    } catch (err: any) {
+      console.error('[API /api/ai/healthcare-skills/sign-off] Error:', err);
+      res.status(500).json({ error: err.message || 'Failed to record human sign-off.' });
+    }
+  });
+
+  // ==========================================
   // DETERMINISTIC BILLING RECONCILIATION ENGINE
   // ==========================================
   app.post('/api/reconcile/billing', (req: Request, res: Response) => {
@@ -426,6 +542,29 @@ async function startServer() {
     } catch (err: any) {
       console.error('[API /api/reconcile/billing] Error:', err);
       res.status(500).json({ error: err.message || 'Deterministic reconciliation failed.' });
+    }
+  });
+
+  app.post('/api/reconcile/export-csv', (req: Request, res: Response) => {
+    try {
+      const { procedures, invoices } = sanitizePayload(req.body);
+      const { facilityCode } = getTenantContext(req);
+
+      if (!Array.isArray(procedures)) {
+        res.status(400).json({ error: 'Expected "procedures" array.' });
+        return;
+      }
+
+      const invoiceList = Array.isArray(invoices) ? invoices : [];
+      const reconciliation = reconcileProceduresAgainstInvoices(procedures, invoiceList, facilityCode);
+      const csvData = exportReconciliationToCsv(reconciliation, facilityCode);
+
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="Kazira_Reconciliation_${facilityCode.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv"`);
+      res.send(csvData);
+    } catch (err: any) {
+      console.error('[API /api/reconcile/export-csv] Error:', err);
+      res.status(500).json({ error: err.message || 'Failed to generate reconciliation CSV.' });
     }
   });
 

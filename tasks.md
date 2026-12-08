@@ -1,6 +1,23 @@
 # Kazira Clinical Intelligence - Task Tracker
 
 ## High Priority
+- [x] **Dead & Duplicate Code Cleanup (v2.12.1):**
+  - Removed 17 unreachable legacy files, unused services/utilities, unreferenced logo asset, and leftover `rendered.html` dump.
+  - Consolidated duplicated `INITIAL_SHA_CLAIMS`, CSV download helper (`downloadCsvContent`), auth header helper (`getAuthHeaders`), XSS sanitization (`sanitizeInput`), and session token verification.
+  - Pruned dead `HealthcareSkillId` duplicate, unused component props (`AppHeader`, `Sidebar`), unused logo variants, unused CSS rules, and all unused imports/locals (`tsc --noEmit --noUnusedLocals` clean). (Completed)
+- [x] **Gemini for Healthcare Agent & Clinical Skills Integration (`server/healthcareSkills.ts`, `server.ts`, `server/store.ts`, `types.ts`, `AiAuditView.tsx`, `OverviewRecoveryView.tsx`, `Sidebar.tsx`, `tests/healthcareSkills.test.ts`):**
+  - Integrated the complete four core components and workflows of Google's **Gemini for Healthcare** agent preview (Nov 10, 2026):
+    1. **Skills for Healthcare Work**: Implemented 5 domain-expert clinical and revenue cycle skills: Longitudinal Patient Timeline Synthesis, Pre-Appointment & Pre-Procedure Chart Prep, Prior Authorization Dossier & Appeals Packet Generator, Payer Medical Policy & Gazette Tariff Review, and Payer Benefit & Out-of-Pocket Copay Estimator.
+    2. **Connectors to Clinical, Financial & Operational Systems**: Established zero-bulk-migration unified context library spanning EHRs (KenyaEMR / OpenMRS FHIR R4, Epic/Oracle Health SMART on FHIR read-only bridge), Claims/Eligibility (SHA National Claims Clearinghouse, Private Insurers), Terminology (WHO ICD-10, IMO Health, KEML), Coverage/Reference (Kenya Gazette Vol. CXXVI No. 112, KMHFL MFL Facility Registry), Guidelines/Evidence (MoH Clinical Guidelines, EvidenceVue), and Workflows (Africa's Talking SMS, Safaricom Daraja M-Pesa STK push).
+    3. **Open Healthcare Partner Ecosystem**: Built extension layer supporting MoH DHIS2 National Data Warehouse, County Health Management Teams, and digital health implementers.
+    4. **Secure, Governed Platform with Open Model Choice**: Integrated centralized policy management, KDPA 2019 / HIPAA compliance, open model choice (Frontier Gemini 3.8 Flash vs Fast Gemini 2.5 Flash vs Complex Gemini 2.5 Pro), verifiable citations with exact document timestamps, and mandatory Human Oversight & Clinical Sign-Off gating before ledger or claims mutation.
+  - Added full test suite in `tests/healthcareSkills.test.ts` covering catalog, connectors, skill execution, and verifiable citations (13 tests passing, 100% pass rate). (Completed)
+- [x] **Multi-Payer Split Billing, Date Resilience & Dashboard Queue Integration (`utils/deterministicBilling.ts`, `OverviewRecoveryView.tsx`, `App.tsx`, `server.ts`):**
+  - Expanded deterministic reconciliation engine to identify uncollected patient co-payments (`copayAmountKes`, `insurancePaidKes`, `insurerName`) alongside standard underbilled tariff variances.
+  - Added `parseSafeEncounterDate` providing resilient parsing for `DD/MM/YYYY`, ISO strings, and irregular formats with safe positive `daysOutstanding`.
+  - Added `exportReconciliationToCsv` and mounted `POST /api/reconcile/export-csv` for audit-grade reporting.
+  - Wired `onUpdateDebt` and SMS notifications into `OverviewRecoveryView.tsx` Priority Recovery Queue, synchronizing resolved items directly with active facility ledgers and recovery logbooks.
+  - Expanded automated unit test suite from 5 to 8 tests in `tests/deterministicBilling.test.ts` (100% pass rate). (Completed)
 - [x] **Support Dynamic Port Binding from `process.env.PORT` (`server.ts`):**
   - Resolved Cloud Run deployment failure: `The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout`.
   - Configured exact pattern: `const PORT = process.env.PORT || 3000;` and `server.listen(PORT, '0.0.0.0', () => { console.log(\`Server running on port \${PORT}\`); });`.

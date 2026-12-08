@@ -77,8 +77,6 @@ export const parseAndAnonymizeCSV = (csvInput: string): CSVParseResult => {
   const warnings: string[] = [];
 
   let validFeeRows = 0;
-  let hasPatientCol = false;
-  let hasDoctorCol = false;
   let hasProcedureCol = false;
   let hasAmountCol = false;
 
@@ -86,8 +84,6 @@ export const parseAndAnonymizeCSV = (csvInput: string): CSVParseResult => {
   const lowerHeaders = columnHeaders.map((h) => h.toLowerCase());
 
   lowerHeaders.forEach((h) => {
-    if (h.includes('patient') || h.includes('client') || h.includes('id') || h.includes('mrn') || h.includes('token')) hasPatientCol = true;
-    if (h.includes('doctor') || h.includes('practitioner') || h.includes('provider') || h.includes('clinician')) hasDoctorCol = true;
     if (h.includes('procedure') || h.includes('treatment') || h.includes('service') || h.includes('diagnosis')) hasProcedureCol = true;
     if (h.includes('amount') || h.includes('fee') || h.includes('cost') || h.includes('kes') || h.includes('claim')) hasAmountCol = true;
   });

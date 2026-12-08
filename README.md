@@ -3,10 +3,10 @@
 > **Enterprise Medical Billing Gap Detection, Revenue Recovery, and SHA Claims Verification Platform for Kenyan Healthcare Facilities.**
 
 [![Stack](https://img.shields.io/badge/Stack-React%2019%20%7C%20TypeScript%20%7C%20Express%205-1d6b4a.svg)](https://github.com/kazira/clinical-intelligence)
-[![AI Engine](https://img.shields.io/badge/AI%20Engine-Gemini%202.5%20Pro%20%26%20Flash-4285f4.svg)](https://deepmind.google/technologies/gemini/)
-[![Compliance](https://img.shields.io/badge/Compliance-KDPA%202019%20%7C%20DPIA%20In%20Progress-amber.svg)](#data-protection--privacy-kdpa-2019)
-[![Interoperability](https://img.shields.io/badge/Interoperability-HL7%20FHIR%20R4%20%7C%20DHIS2-orange.svg)](#kenyan-health-system-interoperability)
-[![Tests](https://img.shields.io/badge/Tests-Passing%20(Deterministic%20Billing)-emerald.svg)](#verification--automated-tests)
+[![AI Engine](https://img.shields.io/badge/AI%20Agent-Gemini%20for%20Healthcare%20%7C%203.8%20%26%202.5-4285f4.svg)](https://cloud.google.com/blog/products/ai-machine-learning/gemini-for-healthcare)
+[![Compliance](https://img.shields.io/badge/Compliance-KDPA%202019%20%7C%20HIPAA%20Aligned-emerald.svg)](#data-protection--privacy-kdpa-2019)
+[![Interoperability](https://img.shields.io/badge/Interoperability-HL7%20FHIR%20R4%20%7C%20DHIS2%20%7C%20SMART-orange.svg)](#kenyan-health-system-interoperability)
+[![Tests](https://img.shields.io/badge/Tests-13%20Passing%20(100%25)-emerald.svg)](#verification--automated-tests)
 
 ---
 
@@ -68,6 +68,7 @@ Kazira runs as a full-stack Express + Vite application with strict separation be
 │  ├── /api/auth/register       ──► Onboards new hospital facility & administrator profile      │
 │  ├── /api/auth/verify-session ──► Cryptographic HMAC SHA-256 session token verification       │
 │  ├── /api/reconcile/billing   ──► Deterministic procedure vs invoice algorithmic engine       │
+│  ├── /api/ai/healthcare-skills──► Gemini for Healthcare Agent (5 skills, multi-step traces)   │
 │  ├── /api/ai/narrative        ──► Calls Gemini Flash (Synthesizes executive clinical data)    │
 │  ├── /api/ai/audit            ──► Calls Gemini Flash/Pro (Audits calculations & parity)       │
 │  ├── /api/ai/extract-metrics  ──► Calls Gemini Flash (Extracts structured JSON schema)        │
@@ -137,6 +138,59 @@ Kazira decouples financial arithmetic from generative language models. The core 
      - `cancellations` (count)
      - `procedureMix` (array of procedure names & values)
      - `practitionerPerformance` (array of clinician names & patient counts)
+
+---
+
+## Gemini for Healthcare Agent & Skills Architecture
+
+Kazira integrates the architecture of Google's **Gemini for Healthcare** agent preview (announced November 10, 2026), orchestrating multi-step clinical, financial, and operational workflows across Kenyan hospital systems under strict human oversight and KDPA 2019 / HIPAA governance.
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                           Gemini for Healthcare Agent Orchestration                            │
+├────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                │
+│   1. Skills for Healthcare Work               2. Connectors to Unified Context                 │
+│   • Longitudinal Timeline Synthesis           • EHRs: KenyaEMR, Epic / Oracle (Read-Only FHIR) │
+│   • Pre-Appointment & Procedure Prep          • Claims: SHA Clearinghouse, Private Insurers   │
+│   • Prior Auth Dossier & Appeals              • Terminology: WHO ICD-10, IMO Health, KEML      │
+│   • Payer Policy & Gazette Tariff Review      • Reference: Kenya Gazette Vol. CXXVI, KMHFL     │
+│   • Benefit & Out-of-Pocket Copay Calc        • Guidelines: MoH Clinical Guidelines            │
+│                                                                                                │
+│   3. Open Partner Ecosystem                   4. Governed Platform & Model Choice              │
+│   • MoH DHIS2 National Data Warehouse         • Open Model Routing: Gemini 3.8 / 2.5 Flash/Pro │
+│   • County Health Management Teams (CHMT)     • Verifiable Clinical Citations & Timestamps     │
+│   • Systems Integrators & Health Partners     • Mandatory Human Oversight & Sign-Off Gate      │
+│                                                                                                │
+└────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### The Four Core Components
+
+#### 1. Skills for Healthcare Work
+Reusable, domain-expert multi-step workflow instructions tailored to Kenyan clinical encounters:
+- **Longitudinal Patient Timeline Synthesis (`longitudinal_timeline`)**: Synthesizes fragmented EHR records, theatre notes, lab panels, and cashier receipts into a unified chronological patient timeline highlighting active clinical problems, allergies, and medication/procedural discrepancies.
+- **Pre-Appointment & Pre-Procedure Preparation (`pre_appointment_prep`)**: Pre-flights patient charts 24–48 hours prior to clinic visits or surgeries (flags interval events, active meds, outstanding lab panels, missing consents, and unverified biometric pre-auth tokens).
+- **Prior Authorization Dossier & Appeals Packet Generator (`prior_auth_appeals`)**: Compiles audit-ready prior-authorization dossiers aligned to payer policy and drafts formal clinical appeal letters grounded in verifiable EMR timestamps and clinical notes.
+- **Payer Medical Policy & Gazette Tariff Review (`policy_coverage_review`)**: Evaluates incoming procedures and claims against Kenya Gazette Vol. CXXVI No. 112 tariff schedules and private insurer rules, automatically identifying over-ceiling variances and missing secondary ICD-10 diagnostic codes.
+- **Payer Benefit & Patient Copay Determination (`benefit_and_out_of_pocket`)**: Determines member benefit splits across SHIF (Social Health Insurance), ECCIF (Emergency/Chronic), and PCF (Primary Care), calculating exact patient out-of-pocket copayments in Kenya Shillings (`KES`).
+
+#### 2. Connectors to Clinical, Financial & Operational Systems
+A secure, zero-bulk-migration connector library pulling unified context while preserving hospital active directory and role-based access controls:
+- **EHRs:** KenyaEMR / OpenMRS (HL7 FHIR R4), Enterprise EHR SMART on FHIR read-only bridge (Epic / Oracle Health / InterSystems).
+- **Claims & Eligibility:** SHA National Claims Clearinghouse, Private Payer EDI Gateway (Jubilee, AAR, CIC).
+- **Terminology & Coding:** Clinical Terminology (WHO ICD-10 & IMO Health TS FHIR), Kenya Essential Medicines List (KEML).
+- **Coverage & Reference:** Kenya Gazette Vol. CXXVI No. 112 Tariff Registry, KMHFL Master Facility List Registry, KMPDC Doctor License Registry.
+- **Guidelines & Evidence:** MoH Kenya Clinical Management Guidelines, BMJ Digital Health, EvidenceVue.
+- **Workflows & Productivity:** Africa's Talking Transactional SMS Gateway, Safaricom Daraja M-Pesa STK Push.
+
+#### 3. Open Healthcare Partner Ecosystem
+Standardized extension layer supporting MoH DHIS2 National Data Warehouse, County Health Management Teams, and digital health implementers.
+
+#### 4. Governed Platform with Open Model Choice & Human Oversight
+- **Open Model Choice:** Mix frontier models (**Gemini 3.8 Flash**) for complex clinical reasoning and appeals with fast, cost-efficient models (**Gemini 2.5 Flash**) for routine chart prep under identical governance rules.
+- **Verifiable Citations:** Every recommendation, allergy flag, or tariff variance binds directly to source document timestamps in KenyaEMR, laboratory LIS, or the Kenya Gazette.
+- **Mandatory Human Sign-Off Gate:** Under KDPA 2019 and clinical governance policies, AI outputs require explicit human practitioner review (*Approve & Commit to Ledger*, *Request Clinical Revision*, or *Escalate to Superintendent*) before mutating any billing ledgers or filing claims.
 
 ---
 
@@ -274,6 +328,11 @@ All protected endpoints require an `Authorization: Bearer <sessionToken>` header
 | `/api/auth/register` | `POST` | Public | Registers a new hospital facility and admin profile into Cloud Firestore |
 | `/api/auth/verify-session` | `GET` | Authenticated | Validates session token signature, expiration, role, and facilityCode |
 | `/api/reconcile/billing` | `POST` | Authenticated | Deterministic procedural comparison engine (procedures vs invoices/claims) |
+| `/api/ai/healthcare-skills/catalog` | `GET` | Authenticated / Guest | Returns the 5 domain-expert clinical skills definitions, steps, and model routing |
+| `/api/ai/healthcare-skills/connectors` | `GET` | Authenticated / Guest | Returns ecosystem connector status across EHRs, Claims, Terminology & Guidelines |
+| `/api/ai/healthcare-skills/execute` | `POST` | Authenticated / Guest | Executes multi-step healthcare agent with verifiable citations and audit traces |
+| `/api/ai/healthcare-skills/history` | `GET` | Tenant-Bound | Retrieves past skill executions with human sign-off status and audit trails |
+| `/api/ai/healthcare-skills/sign-off` | `POST` | Tenant-Bound | Records clinician oversight sign-off and commits unbilled items to debt ledger |
 | `/api/ai/narrative` | `POST` | Authenticated | Generates executive narrative report grounded in deterministic math |
 | `/api/ai/audit` | `POST` | Authenticated | Dual-model verification pass auditing narrative against raw encounter logs |
 | `/api/ai/extract-metrics` | `POST` | Authenticated | Extracts strongly typed KPI JSON schema (`MetricSummary`) |

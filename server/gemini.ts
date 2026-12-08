@@ -11,10 +11,6 @@ export function isGeminiActive(): boolean {
   return Boolean(key && !invalidKeys.has(key) && key.trim() !== '' && key !== 'placeholder');
 }
 
-export function registerValidKey(key: string): void {
-  invalidKeys.delete(key);
-}
-
 export function getGeminiClient(overrideKey?: string): GoogleGenAI | null {
   const key = overrideKey || process.env.GEMINI_API_KEY;
   if (!key || invalidKeys.has(key) || key.trim() === '' || key === 'placeholder') {

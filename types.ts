@@ -1,6 +1,4 @@
-export interface ClinicData {
-  raw: string;
-}
+export type Language = 'en' | 'sw';
 
 export type UserRole = 'facility_admin' | 'county_health' | 'moh' | 'guest';
 
@@ -72,23 +70,6 @@ export type OnboardingStep =
   | 'ACTIONS'
   | 'COMPLETED'
   | 'HIDDEN';
-
-export interface IntegrationStatus {
-  dhis2Sync: {
-    lastSynced?: string;
-    status: 'IDLE' | 'SYNCING' | 'SUCCESS' | 'ERROR';
-    refId?: string;
-  };
-  fhirConnect: {
-    connected: boolean;
-    lastFetch?: string;
-    totalEncountersFetched: number;
-  };
-  smsAlerts: {
-    enabled: boolean;
-    lastSent?: string;
-  };
-}
 
 // =========================================
 // DEBT, RECOVERIES & ATTRIBUTION SCHEMAS
@@ -242,3 +223,126 @@ export const INITIAL_SHA_CLAIMS: ShaClaim[] = [
     status: 'Ready'
   }
 ];
+
+// =========================================
+// GEMINI FOR HEALTHCARE AGENT & SKILLS
+// =========================================
+
+export type HealthcareSkillId = 
+  | 'longitudinal_timeline'
+  | 'pre_appointment_prep'
+  | 'prior_auth_appeals'
+  | 'policy_coverage_review'
+  | 'benefit_and_out_of_pocket';
+
+export type ModelChoice = 
+  | 'gemini-3.8-flash'
+  | 'gemini-2.5-flash'
+  | 'gemini-2.5-pro';
+
+export type HumanSignOffStatus = 
+  | 'pending_review' 
+  | 'approved' 
+  | 'rejected' 
+  | 'escalated';
+
+export interface ClinicalCitation {
+  id: string;
+  sourceSystem: string; // e.g. "KenyaEMR (OpenMRS FHIR)", "Radiology PACS", "SHA Claims Clearinghouse", "Kenya Gazette Vol. CXXVI"
+  documentRef: string;
+  snippet: string;
+  timestamp: string;
+  confidence: number;
+  verified: boolean;
+}
+
+export interface HealthcareSkillDefinition {
+  id: HealthcareSkillId;
+  title: string;
+  category: 'clinical' | 'revenue_cycle' | 'payer_coverage';
+  targetAudience: 'providers' | 'payers' | 'dual';
+  description: string;
+  detailedSteps: string[];
+  requiredConnectors: string[];
+  recommendedModel: ModelChoice;
+  samplePatientRef: string;
+}
+
+export interface HealthcareSkillExecutionRequest {
+  skillId: HealthcareSkillId;
+  patientRef: string;
+  clinicalData?: string;
+  modelChoice: ModelChoice;
+  customDirectives?: string;
+  isGuest?: boolean;
+  facilityCode?: string;
+}
+
+export interface HealthcareSkillExecutionResult {
+  id: string;
+  skillId: HealthcareSkillId;
+  skillTitle: string;
+  timestamp: string;
+  modelUsed: ModelChoice;
+  executionDurationMs: number;
+  patientRef: string;
+  status: 'COMPLETED' | 'ACTION_REQUIRED' | 'FLAGGED';
+  executiveSummary: string;
+  multiStepPlanTrace: {
+    stepNumber: number;
+    stepName: string;
+    status: 'completed' | 'in_progress' | 'flagged';
+    output: string;
+  }[];
+  activeProblems?: string[];
+  allergies?: string[];
+  medicationDiscrepancies?: string[];
+  intervalEvents?: string[];
+  unbilledOrUnderbilledItems?: {
+    item: string;
+    tariffCode?: string;
+    estimatedKes: number;
+    status: string;
+  }[];
+  priorAuthPacket?: {
+    dossierRef: string;
+    payerName: string;
+    clinicalJustification: string;
+    missingPreauthRequirements: string[];
+    draftAppealLetter?: string;
+  };
+  coverageSummary?: {
+    payerName: string;
+    benefitTier: string;
+    coveredAmountKes: number;
+    patientCopayKes: number;
+    deductibleMet: boolean;
+    networkStatus: string;
+  };
+  citations: ClinicalCitation[];
+  recommendations: string[];
+  // Human Oversight & Governance Gate
+  humanSignOff: {
+    status: HumanSignOffStatus;
+    reviewedBy?: string;
+    reviewedAt?: string;
+    reviewerRole?: string;
+    reviewerNotes?: string;
+    overrideApplied?: boolean;
+  };
+  auditTrailId: string;
+  kdpaPseudonymToken: string;
+}
+
+export interface EcosystemConnector {
+  id: string;
+  name: string;
+  category: 'ehr' | 'claims_eligibility' | 'terminology' | 'coverage_reference' | 'guidelines_evidence' | 'workflows_productivity';
+  protocol: string;
+  readOnly: boolean;
+  status: 'connected' | 'nominal' | 'ready' | 'offline';
+  latencyMs: number;
+  description: string;
+  recordsSyncedCount: number;
+  sampleQuery: string;
+}

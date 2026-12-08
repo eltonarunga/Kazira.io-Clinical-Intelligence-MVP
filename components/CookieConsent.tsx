@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Shield, X, Check, ChevronDown, ChevronUp, Lock } from 'lucide-react';
+import { Shield, X, Lock } from 'lucide-react';
 import { safeStorage } from '../utils/storage';
 import { trackEvent } from '../utils/analytics';
 

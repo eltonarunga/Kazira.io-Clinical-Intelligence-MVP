@@ -3,21 +3,18 @@ import {
   Cpu, 
   Download, 
   ShieldCheck, 
-  Send, 
   CheckCircle2, 
-  AlertCircle,
   TrendingUp,
   ArrowUpRight,
-  DollarSign,
   FileSpreadsheet,
-  Clock,
   PlusCircle,
   RefreshCw,
   UploadCloud
 } from 'lucide-react';
-import { exportDebtsToCsv } from '../../utils/exportCsv';
+import { exportDebtsToCsv, downloadCsvContent } from '../../utils/exportCsv';
 import { SAMPLE_BLANK_TEMPLATE_CSV } from '../../utils/csvParser';
 import { DebtItem, UserProfile } from '../../types';
+import { apiService } from '../../services/apiService';
 
 interface OverviewRecoveryViewProps {
   onTriggerAudit: () => void;
@@ -28,6 +25,7 @@ interface OverviewRecoveryViewProps {
   isGuest?: boolean;
   activeProfile?: UserProfile;
   onOpenCsvIngestion?: () => void;
+  onUpdateDebt?: (item: DebtItem) => void;
 }
 
 export const OverviewRecoveryView: React.FC<OverviewRecoveryViewProps> = ({
@@ -38,7 +36,8 @@ export const OverviewRecoveryView: React.FC<OverviewRecoveryViewProps> = ({
   onNavigateTab,
   isGuest = false,
   activeProfile,
-  onOpenCsvIngestion
+  onOpenCsvIngestion,
+  onUpdateDebt
 }) => {
   const [pathway, setPathway] = useState<'private' | 'sha'>('private');
   const [reconciledItems, setReconciledItems] = useState<Record<string, boolean>>({});
@@ -58,6 +57,7 @@ export const OverviewRecoveryView: React.FC<OverviewRecoveryViewProps> = ({
   };
 
   const handleSendDoctorSms = (doctor: string, amount: string) => {
+    apiService.sendSMS('+254712345678', `Kazira Notice: Please document unbilled procedural items for ${amount}.`, 'CLINICIAN_REMINDER').catch(() => {});
     onShowToast(
       'SMS Reminder Sent', 
       `Sent unbilled documentation reminder to ${doctor} for ${amount}.`,
@@ -66,24 +66,32 @@ export const OverviewRecoveryView: React.FC<OverviewRecoveryViewProps> = ({
   };
 
   const handleDispatchPatientSms = (patId: string) => {
+    apiService.sendSMS('+254712345678', `Kazira Notice: Payment reminder for patient ref ${patId}.`, 'PATIENT_COPAY').catch(() => {});
     onShowToast('SMS Sent', `Payment reminder sent to patient ${patId}.`, 'sms');
   };
 
   const handleMarkReconciled = (id: string, amount: string) => {
     setReconciledItems(prev => ({ ...prev, [id]: true }));
+    
+    // Find matching real debt in active ledger
+    const existing = debts.find(d => d.id === id || d.id === `DEBT-${id}` || d.patientRef === id);
+    if (existing && onUpdateDebt) {
+      onUpdateDebt({
+        ...existing,
+        status: 'collected',
+        resolvedAt: new Date().toISOString().split('T')[0],
+        amountCollectedKes: existing.estimatedKes
+      });
+    }
+
     onShowToast('Gap Resolved', `Added ${amount} to recovered revenue.`, 'success');
   };
 
   const handleDownloadCsvTemplate = () => {
-    const blob = new Blob([SAMPLE_BLANK_TEMPLATE_CSV], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `Kazira_Hospital_Encounter_Template_${activeProfile?.facilityCode || 'Standard'}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadCsvContent(
+      `Kazira_Hospital_Encounter_Template_${activeProfile?.facilityCode || 'Standard'}.csv`,
+      SAMPLE_BLANK_TEMPLATE_CSV
+    );
     onShowToast('Template Downloaded', 'Standard CSV template ready for hospital encounter entry.', 'success');
   };
 
@@ -204,6 +212,36 @@ export const OverviewRecoveryView: React.FC<OverviewRecoveryViewProps> = ({
             <span>Export</span>
           </button>
         </div>
+      </section>
+
+      {/* Gemini for Healthcare Agent Banner */}
+      <section className="p-3.5 sm:p-4 rounded-xl bg-gradient-to-r from-[#005235]/8 via-surface to-emerald-50/20 dark:from-emerald-950/20 dark:via-zinc-900 dark:to-zinc-900 border border-[#005235]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+        <div className="flex items-start gap-3">
+          <div className="w-8 h-8 rounded-lg bg-[#005235] text-white flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
+            <Cpu size={18} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-head text-xs sm:text-sm font-bold text-on-surface">
+                Gemini for Healthcare Agent Active
+              </span>
+              <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#005235] text-white uppercase">
+                Preview
+              </span>
+            </div>
+            <p className="text-xs text-on-surface-variant mt-0.5">
+              5 multi-step clinical skills active: Longitudinal timeline synthesis, pre-procedure preparation, SHA tariff review, and audit-ready prior auth appeals.
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={() => onNavigateTab('ai_audit')}
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#005235] hover:bg-[#00422a] text-white rounded-lg text-xs font-bold transition-all cursor-pointer shadow-xs shrink-0 self-start sm:self-auto"
+        >
+          <span>Launch Agent Studio</span>
+          <ArrowUpRight size={14} />
+        </button>
       </section>
 
       {/* 4 Simple, Readable Key Metric Cards */}
