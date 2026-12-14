@@ -1,3 +1,4 @@
+import { serverEnv, getEnvDiagnostics, logStartupEnvSummary } from './server/env';
 import express, { Request, Response } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -44,7 +45,7 @@ function getTenantContext(req: Request) {
 
 async function startServer() {
   const app = express();
-  const PORT = process.env.PORT || 3000;
+  const PORT = serverEnv.port;
 
   // 1. Security Headers & Protected File Guard
   app.use(applySecurityHeaders);
@@ -53,15 +54,15 @@ async function startServer() {
   app.use(express.json({ limit: '5mb' }));
   app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 
-  // 3. Rate Limiters (120 req/min for general API, 30 req/min for AI)
+  // 3. Rate Limiters (configured via validated serverEnv)
   const apiLimiter = createRateLimiter({
-    windowMs: 60 * 1000,
-    maxRequests: 120,
+    windowMs: serverEnv.rateLimit.windowMs,
+    maxRequests: serverEnv.rateLimit.maxApiRequests,
     keyPrefix: 'api_general'
   });
   const aiLimiter = createRateLimiter({
-    windowMs: 60 * 1000,
-    maxRequests: 30,
+    windowMs: serverEnv.rateLimit.windowMs,
+    maxRequests: serverEnv.rateLimit.maxAiRequests,
     keyPrefix: 'api_ai',
     message: 'AI audit rate limit reached. Please wait a moment before requesting another clinical report.'
   });
@@ -197,23 +198,33 @@ async function startServer() {
         return;
       }
 
-      // If idToken is provided, bind to the verified Firebase identity
-      let verifiedUid = profile.id;
-      if (idToken) {
-        try {
-          const decoded = await verifyFirebaseIdToken(idToken);
-          verifiedUid = decoded.uid;
-          profile.id = verifiedUid;
-          profile.email = decoded.email || profile.email;
-        } catch (idErr: any) {
-          console.warn('[Register] Optional ID token verification notice:', idErr.message);
-        }
+      // Require a verified Firebase ID token so unauthenticated callers cannot claim arbitrary facilities
+      const authHeader = req.headers.authorization;
+      const tokenToVerify = idToken || (authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : undefined);
+      if (!tokenToVerify) {
+        res.status(401).json({
+          error: 'Authentication required: A verified Firebase ID token is required to register a facility.',
+          code: 'MISSING_ID_TOKEN'
+        });
+        return;
       }
 
-      // Strict role security: Never allow callers to self-register as supervisory roles
-      if (profile.role === 'moh' || profile.role === 'county_health') {
-        profile.role = 'facility_admin';
+      let verifiedUid: string;
+      try {
+        const decoded = await verifyFirebaseIdToken(tokenToVerify);
+        verifiedUid = decoded.uid;
+        profile.id = verifiedUid;
+        profile.email = decoded.email || profile.email;
+      } catch (idErr: any) {
+        res.status(401).json({
+          error: 'Invalid or expired Firebase ID token.',
+          code: 'INVALID_ID_TOKEN'
+        });
+        return;
       }
+
+      // Strict role security: Self-registered accounts are always scoped to facility_admin
+      profile.role = 'facility_admin';
 
       const cleanFac = profile.facilityCode.replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -271,26 +282,36 @@ async function startServer() {
     }
   });
 
-  // Get all registered facility profiles
-  app.get('/api/auth/profiles', (req: Request, res: Response) => {
+  const tenantReadAuth = requireAuth({ allowGuest: true });
+  const tenantWriteAuth = requireAuth({
+    allowGuest: true,
+    requireRoles: ['facility_admin', 'moh', 'county_health', 'guest']
+  });
+  const supervisoryAuth = requireAuth({
+    allowGuest: false,
+    requireRoles: ['moh', 'county_health']
+  });
+
+  // Get all registered facility profiles (restricted to verified supervisory oversight roles)
+  app.get('/api/auth/profiles', supervisoryAuth, (_req: Request, res: Response) => {
     try {
       const profiles = serverStore.getRegisteredProfiles();
       res.json({ success: true, profiles });
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      res.status(500).json({ error: serverEnv.isProd ? 'Failed to fetch profiles.' : err.message });
     }
   });
 
   // ==========================================
   // HEALTH & DIAGNOSTIC ENDPOINTS
   // ==========================================
-  app.get('/api/health', (req: Request, res: Response) => {
+  app.get('/api/health', (_req: Request, res: Response) => {
+    const diag = getEnvDiagnostics();
     res.json({
       status: 'ok',
       service: 'kazira-clinical-intelligence-backend',
       uptimeSeconds: Math.floor(process.uptime()),
-      environment: process.env.NODE_ENV || 'development',
-      hasGeminiApiKey: Boolean(process.env.GEMINI_API_KEY),
+      environment: diag.nodeEnv,
       isGeminiActive: isGeminiActive(),
       timestamp: new Date().toISOString()
     });
@@ -301,10 +322,11 @@ async function startServer() {
     const debts = serverStore.getDebts(isGuest, facilityCode);
     const recoveryEntries = serverStore.getRecoveryEntries(isGuest, facilityCode);
     const reports = serverStore.getReports(isGuest, facilityCode);
+    const diag = getEnvDiagnostics();
 
     res.json({
       status: 'healthy',
-      version: '2.6.0',
+      version: '2.13.1',
       uptime: Math.floor(process.uptime()),
       tenant: {
         isGuest,
@@ -320,13 +342,16 @@ async function startServer() {
         provider: 'Google Gemini 3.8',
         narrativeModel: 'gemini-3.8-flash',
         auditModel: 'gemini-3.8-flash',
-        isConfigured: Boolean(process.env.GEMINI_API_KEY),
+        isConfigured: diag.geminiConfigured,
         mode: isGeminiActive() ? 'live_api' : 'deterministic_clinical'
       },
       integrations: {
-        dhis2Endpoint: process.env.DHIS2_BASE_URL || 'https://dhis2.health.go.ke/api/33',
-        fhirEndpoint: process.env.KENYAEMR_FHIR_BASE_URL || 'https://kenyaemr.health.go.ke/openmrs/ws/fhir2/R4',
-        smsGateway: 'AfricasTalking Kenya (+254)'
+        dhis2Endpoint: diag.integrations.dhis2.endpoint,
+        dhis2Mode: diag.integrations.dhis2.mode,
+        fhirEndpoint: diag.integrations.fhir.endpoint,
+        fhirMode: diag.integrations.fhir.mode,
+        smsGateway: 'AfricasTalking Kenya (+254)',
+        smsMode: diag.integrations.sms.mode
       },
       stats: {
         totalDebtsTracked: debts.length,
@@ -341,7 +366,7 @@ async function startServer() {
   // ==========================================
   // GEMINI AI SECURE BACKEND PROXY
   // ==========================================
-  app.post('/api/ai/narrative', async (req: Request, res: Response) => {
+  app.post('/api/ai/narrative', tenantReadAuth, async (req: Request, res: Response) => {
     try {
       const payload = sanitizePayload(req.body);
       const data = payload?.data || payload?.text;
@@ -349,19 +374,17 @@ async function startServer() {
         res.status(400).json({ error: 'Missing "data" or "text" string in request body.' });
         return;
       }
-      const overrideKey = (req.headers['x-gemini-api-key'] as string) || undefined;
-      const narrative = await generateNarrative(data, overrideKey);
+      const narrative = await generateNarrative(data);
       res.json({ success: true, narrative });
     } catch (err: any) {
       console.error('[API /api/ai/narrative] Error:', err);
-      const isProd = process.env.NODE_ENV === 'production';
       res.status(500).json({
-        error: isProd ? 'Clinical narrative engine temporarily unavailable.' : (err.message || 'Failed to generate narrative report.')
+        error: serverEnv.isProd ? 'Clinical narrative engine temporarily unavailable.' : (err.message || 'Failed to generate narrative report.')
       });
     }
   });
 
-  app.post('/api/ai/audit', async (req: Request, res: Response) => {
+  app.post('/api/ai/audit', tenantReadAuth, async (req: Request, res: Response) => {
     try {
       const payload = sanitizePayload(req.body);
       const data = payload?.data || payload?.text;
@@ -370,19 +393,17 @@ async function startServer() {
         res.status(400).json({ error: 'Missing "data" or "narrative" in request body.' });
         return;
       }
-      const overrideKey = (req.headers['x-gemini-api-key'] as string) || undefined;
-      const auditedReport = await auditReport(data, narrative, overrideKey);
+      const auditedReport = await auditReport(data, narrative);
       res.json({ success: true, audit: auditedReport, auditedReport });
     } catch (err: any) {
       console.error('[API /api/ai/audit] Error:', err);
-      const isProd = process.env.NODE_ENV === 'production';
       res.status(500).json({
-        error: isProd ? 'Deterministic clinical audit loop failed.' : (err.message || 'Failed to complete audit loop.')
+        error: serverEnv.isProd ? 'Deterministic clinical audit loop failed.' : (err.message || 'Failed to complete audit loop.')
       });
     }
   });
 
-  app.post('/api/ai/extract-metrics', async (req: Request, res: Response) => {
+  app.post('/api/ai/extract-metrics', tenantReadAuth, async (req: Request, res: Response) => {
     try {
       const payload = sanitizePayload(req.body);
       const text = payload?.text || payload?.data;
@@ -390,14 +411,12 @@ async function startServer() {
         res.status(400).json({ error: 'Missing "text" or "data" string in request body.' });
         return;
       }
-      const overrideKey = (req.headers['x-gemini-api-key'] as string) || undefined;
-      const metrics = await extractMetrics(text, overrideKey);
+      const metrics = await extractMetrics(text);
       res.json({ success: true, metrics });
     } catch (err: any) {
       console.error('[API /api/ai/extract-metrics] Error:', err);
-      const isProd = process.env.NODE_ENV === 'production';
       res.status(500).json({
-        error: isProd ? 'Clinical metric extraction failed.' : (err.message || 'Failed to extract metrics.')
+        error: serverEnv.isProd ? 'Clinical metric extraction failed.' : (err.message || 'Failed to extract metrics.')
       });
     }
   });
@@ -405,17 +424,16 @@ async function startServer() {
   // ==========================================
   // GEMINI FOR HEALTHCARE AGENT & SKILLS API
   // ==========================================
-  app.get('/api/ai/healthcare-skills/catalog', (req: Request, res: Response) => {
+  app.get('/api/ai/healthcare-skills/catalog', tenantReadAuth, (_req: Request, res: Response) => {
     res.json({
       success: true,
       skills: HEALTHCARE_SKILLS_CATALOG,
       availableModels: ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'],
-      governanceFramework: 'KDPA 2019 / HIPAA Aligned',
-      previewLaunchedDate: '2026-11-10'
+      governanceFramework: 'KDPA 2019 (DPIA In Progress)'
     });
   });
 
-  app.get('/api/ai/healthcare-skills/connectors', (req: Request, res: Response) => {
+  app.get('/api/ai/healthcare-skills/connectors', tenantReadAuth, (_req: Request, res: Response) => {
     res.json({
       success: true,
       connectors: ECOSYSTEM_CONNECTORS,
@@ -423,7 +441,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/ai/healthcare-skills/execute', async (req: Request, res: Response) => {
+  app.post('/api/ai/healthcare-skills/execute', tenantWriteAuth, async (req: Request, res: Response) => {
     try {
       const payload = sanitizePayload(req.body);
       const { skillId, patientRef, clinicalData, modelChoice, customDirectives } = payload;
@@ -434,19 +452,15 @@ async function startServer() {
         return;
       }
 
-      const overrideKey = (req.headers['x-gemini-api-key'] as string) || undefined;
-      const executionResult = await executeHealthcareSkill(
-        {
-          skillId,
-          patientRef: patientRef || 'ANON-PAT-9811',
-          clinicalData,
-          modelChoice: modelChoice || 'gemini-3.8-flash',
-          customDirectives,
-          isGuest,
-          facilityCode
-        },
-        overrideKey
-      );
+      const executionResult = await executeHealthcareSkill({
+        skillId,
+        patientRef: patientRef || 'ANON-PAT-9811',
+        clinicalData,
+        modelChoice: modelChoice || 'gemini-3.8-flash',
+        customDirectives,
+        isGuest,
+        facilityCode
+      });
 
       // Persist to store history
       serverStore.addHealthcareSkillResult(executionResult, isGuest, facilityCode);
@@ -454,17 +468,21 @@ async function startServer() {
       res.json({ success: true, result: executionResult });
     } catch (err: any) {
       console.error('[API /api/ai/healthcare-skills/execute] Error:', err);
-      res.status(500).json({ error: err.message || 'Failed to execute healthcare agent skill.' });
+      res.status(500).json({
+        error: serverEnv.isProd
+          ? 'Failed to execute healthcare agent skill.'
+          : (err.message || 'Failed to execute healthcare agent skill.')
+      });
     }
   });
 
-  app.get('/api/ai/healthcare-skills/history', (req: Request, res: Response) => {
+  app.get('/api/ai/healthcare-skills/history', tenantReadAuth, (req: Request, res: Response) => {
     const { isGuest, facilityCode } = getTenantContext(req);
     const history = serverStore.getHealthcareSkillResults(isGuest, facilityCode);
     res.json({ success: true, history });
   });
 
-  app.post('/api/ai/healthcare-skills/sign-off', (req: Request, res: Response) => {
+  app.post('/api/ai/healthcare-skills/sign-off', tenantWriteAuth, (req: Request, res: Response) => {
     try {
       const { id, status, reviewerNotes, reviewerRole, reviewerName, commitToLedger } = sanitizePayload(req.body);
       const { isGuest, facilityCode } = getTenantContext(req);
@@ -516,7 +534,7 @@ async function startServer() {
   // ==========================================
   // DETERMINISTIC BILLING RECONCILIATION ENGINE
   // ==========================================
-  app.post('/api/reconcile/billing', (req: Request, res: Response) => {
+  app.post('/api/reconcile/billing', tenantWriteAuth, (req: Request, res: Response) => {
     try {
       const { procedures, invoices, syncToDebts } = sanitizePayload(req.body);
       const { isGuest, facilityCode } = getTenantContext(req);
@@ -545,7 +563,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/reconcile/export-csv', (req: Request, res: Response) => {
+  app.post('/api/reconcile/export-csv', tenantReadAuth, (req: Request, res: Response) => {
     try {
       const { procedures, invoices } = sanitizePayload(req.body);
       const { facilityCode } = getTenantContext(req);
@@ -571,11 +589,7 @@ async function startServer() {
   // ==========================================
   // DEBTS & RECEIVABLES LEDGER ENDPOINTS (Multi-Tenant Partitioned & Authenticated)
   // ==========================================
-  const tenantReadAuth = requireAuth({ allowGuest: true });
-  const tenantWriteAuth = requireAuth({
-    allowGuest: true,
-    requireRoles: ['facility_admin', 'moh', 'county_health', 'guest']
-  });
+  // (tenantReadAuth & tenantWriteAuth defined above)
 
   app.get('/api/debts', tenantReadAuth, async (req: Request, res: Response) => {
     const { isGuest, facilityCode } = getTenantContext(req);
@@ -777,7 +791,7 @@ async function startServer() {
   // ==========================================
   // KENYAN HEALTH INTEGRATIONS (DHIS2, FHIR, SMS)
   // ==========================================
-  app.post('/api/dhis2/sync', async (req: Request, res: Response) => {
+  app.post('/api/dhis2/sync', tenantWriteAuth, async (req: Request, res: Response) => {
     try {
       const payload = sanitizePayload(req.body);
       const result = await processDHIS2Sync(payload);
@@ -788,7 +802,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/fhir/encounters', async (req: Request, res: Response) => {
+  app.get('/api/fhir/encounters', tenantReadAuth, async (req: Request, res: Response) => {
     try {
       const count = parseInt((req.query.count as string) || '20', 10);
       const bundle = await fetchFHIRClinicalEncounters(count);
@@ -799,7 +813,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/sms/send', async (req: Request, res: Response) => {
+  app.post('/api/sms/send', tenantWriteAuth, async (req: Request, res: Response) => {
     try {
       const { recipient, message, category } = sanitizePayload(req.body);
       if (!recipient || !message) {
@@ -830,7 +844,7 @@ async function startServer() {
   // ==========================================
   // VITE / STATIC SERVING MIDDLEWARE
   // ==========================================
-  if (process.env.NODE_ENV !== 'production') {
+  if (!serverEnv.isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -840,16 +854,14 @@ async function startServer() {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
     // In Express v5, wildcard route requires '*all'
-    app.get('*all', (req: Request, res: Response) => {
+    app.get('*all', (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  const server = app;
-
-  // @ts-ignore - Allow string or number PORT in cloud container environments
-  server.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
+    logStartupEnvSummary();
   });
 }
 

@@ -5,7 +5,7 @@ import {
   HealthcareSkillExecutionResult,
   EcosystemConnector
 } from '../types';
-import { getGeminiClient } from './gemini';
+import { getGeminiClient, markGeminiKeyInvalidIfAuthError } from './gemini';
 
 // ==========================================
 // 1. SKILLS CATALOG (Gemini for Healthcare)
@@ -662,17 +662,16 @@ function executeSkillDeterministically(
 // 4. LIVE GEMINI HEALTHCARE AGENT ORCHESTRATION
 // ==========================================
 export async function executeHealthcareSkill(
-  req: HealthcareSkillExecutionRequest,
-  overrideKey?: string
+  req: HealthcareSkillExecutionRequest
 ): Promise<HealthcareSkillExecutionResult> {
   const modelToUse = req.modelChoice || 'gemini-3.8-flash';
-  const ai = getGeminiClient(overrideKey);
+  const ai = getGeminiClient();
 
   if (ai) {
     try {
       const skillDef = HEALTHCARE_SKILLS_CATALOG.find(s => s.id === req.skillId) || HEALTHCARE_SKILLS_CATALOG[0];
 
-      const systemPrompt = `You are the Gemini for Healthcare Agent in Kazira Clinical Intelligence, operating inside Kenyan healthcare facilities under Kenya Data Protection Act 2019 (KDPA 2019) and HIPAA-aligned governance.
+      const systemPrompt = `You are the Clinical Workflow Assistant in Kazira Clinical Intelligence, operating inside Kenyan healthcare facilities under Kenya Data Protection Act 2019 (KDPA 2019) governance and mandatory human oversight.
 
 You are executing the clinical skill: "${skillDef.title}" (${skillDef.category}).
 Description: ${skillDef.description}
@@ -829,7 +828,9 @@ Respond with full structured analysis matching the Gemini for Healthcare schema.
         };
       }
     } catch (err) {
-      console.warn('[healthcareSkills] Live Gemini call note, using deterministic engine:', err);
+      markGeminiKeyInvalidIfAuthError(err);
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      console.warn('[healthcareSkills] Live Gemini unavailable, using deterministic engine:', message);
     }
   }
 

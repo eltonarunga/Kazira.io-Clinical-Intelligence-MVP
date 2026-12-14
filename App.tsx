@@ -252,10 +252,7 @@ export const App: React.FC = () => {
     safeStorage.setItem(`kazira_recovery_entries_${newProfile.facilityCode}`, JSON.stringify([]));
     safeStorage.setItem(`kazira_sha_claims_${newProfile.facilityCode}`, JSON.stringify([]));
 
-    // Register with full-stack backend store
-    apiService.registerFacility(newProfile).catch(err => {
-      console.warn('[App] Server facility registration sync error:', err);
-    });
+    // Backend registration is already performed in SignInView with a verified Firebase ID token
 
     // Clear active memory tables immediately
     setDebts([]);

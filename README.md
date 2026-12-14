@@ -3,10 +3,10 @@
 > **Enterprise Medical Billing Gap Detection, Revenue Recovery, and SHA Claims Verification Platform for Kenyan Healthcare Facilities.**
 
 [![Stack](https://img.shields.io/badge/Stack-React%2019%20%7C%20TypeScript%20%7C%20Express%205-1d6b4a.svg)](https://github.com/kazira/clinical-intelligence)
-[![AI Engine](https://img.shields.io/badge/AI%20Agent-Gemini%20for%20Healthcare%20%7C%203.8%20%26%202.5-4285f4.svg)](https://cloud.google.com/blog/products/ai-machine-learning/gemini-for-healthcare)
-[![Compliance](https://img.shields.io/badge/Compliance-KDPA%202019%20%7C%20HIPAA%20Aligned-emerald.svg)](#data-protection--privacy-kdpa-2019)
+[![AI Engine](https://img.shields.io/badge/AI%20Engine-Google%20Gemini%20%7C%203.8%20%26%202.5-4285f4.svg)](#clinical-workflow-skills-architecture)
+[![Compliance](https://img.shields.io/badge/Compliance-KDPA%202019%20%7C%20DPIA%20In%20Progress-amber.svg)](#data-protection--privacy-kdpa-2019)
 [![Interoperability](https://img.shields.io/badge/Interoperability-HL7%20FHIR%20R4%20%7C%20DHIS2%20%7C%20SMART-orange.svg)](#kenyan-health-system-interoperability)
-[![Tests](https://img.shields.io/badge/Tests-13%20Passing%20(100%25)-emerald.svg)](#verification--automated-tests)
+[![Tests](https://img.shields.io/badge/Tests-23%20Passing%20(100%25)-emerald.svg)](#verification--quality-assurance)
 
 ---
 
@@ -141,9 +141,9 @@ Kazira decouples financial arithmetic from generative language models. The core 
 
 ---
 
-## Gemini for Healthcare Agent & Skills Architecture
+## Clinical Workflow Skills Architecture
 
-Kazira integrates the architecture of Google's **Gemini for Healthcare** agent preview (announced November 10, 2026), orchestrating multi-step clinical, financial, and operational workflows across Kenyan hospital systems under strict human oversight and KDPA 2019 / HIPAA governance.
+Kazira models its structured clinical skills on preview multi-step healthcare agent workflow patterns, orchestrating reviewable clinical, financial, and operational workflows across Kenyan hospital systems under **KDPA 2019** principles and mandatory human practitioner oversight. *(Note: Kazira is not HIPAA-certified; all clinical findings require explicit human review before any ledger mutation.)*
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -243,13 +243,27 @@ The user interface is governed by the **Kazira Design Language** (`design_langua
 | Layer | Technology | Description |
 |---|---|---|
 | **Frontend UI** | React 19, TypeScript | Reactive SPA interface |
-| **Styling** | Tailwind CSS v4 | Utility-first responsive design |
+| **Styling** | Tailwind CSS v3 | Utility-first responsive design |
 | **Visualization** | Recharts | Revenue trends, procedure mix, utilization |
 | **Backend Server** | Node.js, Express 5 | Full-stack API proxy and state server |
+| **Persistence** | Firebase Firestore | Tenant-partitioned cloud database (`firestore.rules`) |
 | **Bundler / Tooling**| Vite, `tsx`, `esbuild` | Fast dev server and compiled CJS production bundle |
-| **AI Integration** | `@google/genai` | Gemini 2.5 Flash & Gemini 2.5 Pro |
+| **AI Integration** | `@google/genai` | Gemini 3.8 Flash, 2.5 Flash & 2.5 Pro |
 | **Icons** | Lucide React | Professional medical & technical iconography |
 | **Markdown** | `react-markdown`, `remark-gfm` | Safe XSS-resistant report rendering |
+
+### Current Implementation vs. Earlier Context Docs
+
+This repository has evolved from initial planning notes. The table below documents the authoritative current state:
+
+| Area | Earlier Context Notes | Current Repository State |
+|---|---|---|
+| **AI Provider** | Anthropic API | **Google Gemini** via `@google/genai` (`server/gemini.ts`); no Anthropic calls exist. |
+| **Core Stack** | Next.js 14, Prisma, PostgreSQL | **Vite + React 19 + Express 5 + Firebase Firestore** (PostgreSQL / Cloud SQL remains on the enterprise roadmap). |
+| **AI Scope** | No autonomous agents | **Deterministic math engine** first, plus a dual-model audit pass and **5 human-gated clinical workflow skills** (zero autonomous ledger writes). |
+| **Positioning** | Private dental clinics (Nairobi) | **Dual-path:** private clinics/hospitals (revenue leakage & unbilled gaps) **and** public/faith-based facilities (SHA claims, KenyaEMR FHIR R4, MoH DHIS2). |
+| **Weekly Reports** | Automated scheduled weekly job | **On-demand** executive narrative & audit report generation today; scheduled cron delivery is on the roadmap. |
+| **Hosting** | Static SPA rewrite | **Full-stack Node.js server** (`npm run build && npm start` → `dist/server.cjs`, e.g., Google Cloud Run). Static-only Vercel SPA hosting does not run `/api/*`. |
 
 ---
 
@@ -275,26 +289,24 @@ The user interface is governed by the **Kazira Design Language** (`design_langua
 
 3. **Configure environment variables:**
    ```bash
-   cp .env.example .env
+   cp .env.example .env.local
    ```
-   Populate credentials in `.env`:
+   All server variables are loaded automatically on startup with strict validation (`server/env.ts`) in standard precedence order: **host runtime environment > `.env.local` > `.env`**. Session signing keys default to an ephemeral in-memory 256-bit key in development (or set `AUTH_SECRET` in multi-instance production hosts; never written to disk). Private credentials stay strictly on the server—only `VITE_*` variables are exposed to the browser (`utils/env.ts`):
    ```env
-   # Cryptographic Session & Token Signing Secret (Required in production - minimum 32 chars)
-   AUTH_SECRET=your_super_secret_32_char_signing_key_here
+   # Gemini API Key (Server-side only — configure via Settings > Secrets or .env.local)
+   GEMINI_API_KEY=
 
-   # Gemini API Key (Server-side proxy - never exposed to browser)
-   GEMINI_API_KEY=your_gemini_api_key_here
-
-   # Kenya Ministry of Health DHIS2 Integration
+   # Kenya Ministry of Health DHIS2 Integration (leave token blank for sandbox mode)
    DHIS2_BASE_URL=https://dhis2.health.go.ke/api/33
-   DHIS2_API_TOKEN=your_dhis2_token
+   DHIS2_API_TOKEN=
 
-   # KenyaEMR / OpenMRS FHIR R4 Endpoint
+   # KenyaEMR / OpenMRS FHIR R4 Endpoint (leave token blank for sandbox mode)
    KENYAEMR_FHIR_BASE_URL=https://kenyaemr.health.go.ke/openmrs/ws/fhir2/R4
+   KENYAEMR_FHIR_API_TOKEN=
 
-   # SMS Alerting Gateway (Africa's Talking)
+   # SMS Alerting Gateway — Africa's Talking (leave key blank for sandbox mode)
    AFRICASTALKING_USERNAME=sandbox
-   AFRICASTALKING_API_KEY=your_africastalking_key
+   AFRICASTALKING_API_KEY=
    ```
 
 4. **Start the development server:**
@@ -314,6 +326,8 @@ The user interface is governed by the **Kazira Design Language** (`design_langua
    npm run start
    ```
 
+> **Deployment Note (Cloud Run vs. Vercel):** Because `/api/*` routes run inside the bundled Express 5 server (`dist/server.cjs`), deploy Kazira to a Node.js container host such as **Google Cloud Run** (honors `PORT` automatically). Always set a strong `AUTH_SECRET` environment variable in production hosts (`AUTH_SECRET` is never written to disk). `vercel.json` explicitly excludes `/api/*` from the SPA `index.html` rewrite so missing backend routes fail loudly rather than returning HTML.
+
 ---
 
 ## API Reference
@@ -325,7 +339,8 @@ All protected endpoints require an `Authorization: Bearer <sessionToken>` header
 | `/api/health` | `GET` | Public | Basic server health check, uptime, and Gemini readiness |
 | `/api/system/status` | `GET` | Authenticated / Guest | Real-time full-stack telemetry, KDPA 2019 compliance, and store counts |
 | `/api/auth/login` | `POST` | Public | Validates Firebase ID token & issues tenant-bound cryptographic session token |
-| `/api/auth/register` | `POST` | Public | Registers a new hospital facility and admin profile into Cloud Firestore |
+| `/api/auth/register` | `POST` | Verified Firebase ID Token | Registers a new hospital facility (`facility_admin` role only) |
+| `/api/auth/profiles` | `GET` | Supervisory (`moh` / `county_health`) | Lists registered facility profiles for oversight roles |
 | `/api/auth/verify-session` | `GET` | Authenticated | Validates session token signature, expiration, role, and facilityCode |
 | `/api/reconcile/billing` | `POST` | Authenticated | Deterministic procedural comparison engine (procedures vs invoices/claims) |
 | `/api/ai/healthcare-skills/catalog` | `GET` | Authenticated / Guest | Returns the 5 domain-expert clinical skills definitions, steps, and model routing |
@@ -370,4 +385,4 @@ npm run build
 ## License & Data Sovereignty
 
 Copyright © 2026 Kazira Systems Limited. All rights reserved.  
-Compliant with the Kenya Data Protection Act 2019 and East African Community Healthcare Interoperability Framework.
+Designed for **Kenya Data Protection Act 2019** workflows *(DPIA in progress; not HIPAA-certified)*.

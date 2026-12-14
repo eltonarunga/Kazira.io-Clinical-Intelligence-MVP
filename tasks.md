@@ -1,17 +1,28 @@
 # Kazira Clinical Intelligence - Task Tracker
 
 ## High Priority
+- [x] **Security Hardening, Lockfile Sync & Docs Alignment (v2.13.1):**
+  - Expanded `.gitignore` to exclude the full `data/` runtime directory and `.env*` (preserving `!.env.example`); confirmed `data/.session_secret` is deleted and never written to disk.
+  - Synchronized `package-lock.json` with `package.json` so `npm ci` runs cleanly, and audited production dependencies.
+  - Removed hardcoded personal email profile from `constants/profiles.ts` and fixed `GUEST_PROFILE` lookup by ID (`user-guest-auditor`) instead of fragile array index.
+  - Hardened backend auth: prioritized authoritative Firestore lookup and removed substring supervisory role escalation in `server/firebaseAdmin.ts`; required verified Firebase ID tokens on `POST /api/auth/register`; gated `GET /api/auth/profiles` to verified supervisory roles; added `requireAuth` across `/api/ai/*`, `/api/reconcile/*`, `/api/dhis2/sync`, `/api/fhir/encounters`, and `/api/sms/send`.
+  - Updated `vercel.json` SPA rewrite to exclude `/api/*` routes, softened unverified HIPAA/date claims across UI/docs, and added an implementation reconciliation table in `README.md`. (Completed)
+- [x] **Centralized Environment Variable Architecture (v2.13.0):**
+  - Created `server/env.ts` (zero-dep `.env.local`/`.env` loader, strict port/URL/rate-limit/placeholder validation, outbound host guard, Firebase env precedence fix, secret-free diagnostics) and `utils/env.ts` + `vite-env.d.ts` (typed Vite `import.meta.env`).
+  - Replaced plaintext `data/.session_secret` disk storage with in-memory `crypto.randomBytes(32)` fallback and removed client `x-gemini-api-key` header overrides across AI endpoints.
+  - Wired `server/integrations.ts` (DHIS2, KenyaEMR FHIR, Africa's Talking SMS) and dynamic CSP `connect-src` origins to validated `serverEnv`.
+  - Updated `.env.example`, added `.gitignore`, replaced browser `process.env` in `utils/analytics.ts`, and added `tests/envConfig.test.ts`. (Completed)
 - [x] **Dead & Duplicate Code Cleanup (v2.12.1):**
   - Removed 17 unreachable legacy files, unused services/utilities, unreferenced logo asset, and leftover `rendered.html` dump.
   - Consolidated duplicated `INITIAL_SHA_CLAIMS`, CSV download helper (`downloadCsvContent`), auth header helper (`getAuthHeaders`), XSS sanitization (`sanitizeInput`), and session token verification.
   - Pruned dead `HealthcareSkillId` duplicate, unused component props (`AppHeader`, `Sidebar`), unused logo variants, unused CSS rules, and all unused imports/locals (`tsc --noEmit --noUnusedLocals` clean). (Completed)
 - [x] **Gemini for Healthcare Agent & Clinical Skills Integration (`server/healthcareSkills.ts`, `server.ts`, `server/store.ts`, `types.ts`, `AiAuditView.tsx`, `OverviewRecoveryView.tsx`, `Sidebar.tsx`, `tests/healthcareSkills.test.ts`):**
-  - Integrated the complete four core components and workflows of Google's **Gemini for Healthcare** agent preview (Nov 10, 2026):
+  - Modeled four core clinical workflow components inspired by preview agentic healthcare architectures:
     1. **Skills for Healthcare Work**: Implemented 5 domain-expert clinical and revenue cycle skills: Longitudinal Patient Timeline Synthesis, Pre-Appointment & Pre-Procedure Chart Prep, Prior Authorization Dossier & Appeals Packet Generator, Payer Medical Policy & Gazette Tariff Review, and Payer Benefit & Out-of-Pocket Copay Estimator.
     2. **Connectors to Clinical, Financial & Operational Systems**: Established zero-bulk-migration unified context library spanning EHRs (KenyaEMR / OpenMRS FHIR R4, Epic/Oracle Health SMART on FHIR read-only bridge), Claims/Eligibility (SHA National Claims Clearinghouse, Private Insurers), Terminology (WHO ICD-10, IMO Health, KEML), Coverage/Reference (Kenya Gazette Vol. CXXVI No. 112, KMHFL MFL Facility Registry), Guidelines/Evidence (MoH Clinical Guidelines, EvidenceVue), and Workflows (Africa's Talking SMS, Safaricom Daraja M-Pesa STK push).
     3. **Open Healthcare Partner Ecosystem**: Built extension layer supporting MoH DHIS2 National Data Warehouse, County Health Management Teams, and digital health implementers.
-    4. **Secure, Governed Platform with Open Model Choice**: Integrated centralized policy management, KDPA 2019 / HIPAA compliance, open model choice (Frontier Gemini 3.8 Flash vs Fast Gemini 2.5 Flash vs Complex Gemini 2.5 Pro), verifiable citations with exact document timestamps, and mandatory Human Oversight & Clinical Sign-Off gating before ledger or claims mutation.
-  - Added full test suite in `tests/healthcareSkills.test.ts` covering catalog, connectors, skill execution, and verifiable citations (13 tests passing, 100% pass rate). (Completed)
+    4. **Governed Platform with Open Model Choice**: Integrated centralized policy management, KDPA 2019 governance (DPIA in progress), open model choice (Gemini 3.8 Flash, Gemini 2.5 Flash, Gemini 2.5 Pro), verifiable citations with exact document timestamps, and mandatory Human Oversight & Clinical Sign-Off gating before ledger or claims mutation.
+  - Added full test suite in `tests/healthcareSkills.test.ts` covering catalog, connectors, skill execution, and verifiable citations. (Completed)
 - [x] **Multi-Payer Split Billing, Date Resilience & Dashboard Queue Integration (`utils/deterministicBilling.ts`, `OverviewRecoveryView.tsx`, `App.tsx`, `server.ts`):**
   - Expanded deterministic reconciliation engine to identify uncollected patient co-payments (`copayAmountKes`, `insurancePaidKes`, `insurerName`) alongside standard underbilled tariff variances.
   - Added `parseSafeEncounterDate` providing resilient parsing for `DD/MM/YYYY`, ISO strings, and irregular formats with safe positive `daysOutstanding`.
@@ -27,7 +38,7 @@
   - Implemented resilient 256-bit cryptographic key generation (`crypto.randomBytes(32).toString('hex')`) cached in runtime memory and `.session_secret` disk persistence, allowing production instances to pass readiness checks cleanly without crashing. (Completed)
 - [x] **Fix Firestore Admin SDK Permission Denied Error (`server/firebaseAdmin.ts`, `server.ts`, `server/store.ts`):**
   - Resolved `7 PERMISSION_DENIED: Missing or insufficient permissions` error when `firebase-admin` queried Cloud Firestore in sandbox preview container environments.
-  - Implemented multi-tier resilient profile resolution: caller `idToken` REST query evaluated against `firestore.rules`, client-side Google Auth profile pass-through, `constants/profiles.ts` catalog with Lead Administrator profile (`eltonarunga@gmail.com`), and adaptive `isFirestoreAdminAvailable` permission guard. (Completed)
+  - Implemented multi-tier resilient profile resolution: caller `idToken` REST query evaluated against `firestore.rules`, Admin SDK lookup, sample evaluator catalog, and adaptive `isFirestoreAdminAvailable` permission guard. (Completed)
 - [x] **Streamline Guest Sandbox UI & Remove Over-Explanatory Section (`components/auth/SignInView.tsx`):**
   - Removed redundant "Evaluator Sandbox Mode" intro header and explanatory paragraph from the Guest Sandbox tab.
   - Placed immediate focus on the synthetic demo clinic card (`MFL #DEMO-01`), pre-loaded Kenyan encounter metrics, and single-click "Launch Sandbox Guest Mode" action button. (Completed)
@@ -99,7 +110,7 @@
 - [x] **Firebase Auth Domain Resolution & Error 0/1 Fix (`services/firebase.ts`, `components/auth/SignInView.tsx`, `constants/profiles.ts`):**
   - Resolved `auth/unauthorized-domain` console errors by catching Firebase Auth domain restrictions gracefully in `services/firebase.ts` and `SignInView.tsx` without logging fatal `console.error` to the browser runtime.
   - Added interactive "Firebase Domain Whitelist Required" resolution modal (`showUnauthorizedDomainModal`) with 1-click clipboard domain copying, direct Firebase Console authentication settings navigation, and 3-step whitelisting instructions.
-  - Registered Elton Arunga (`eltonarunga@gmail.com`) as an executive Lead Administrator profile in `constants/profiles.ts`, providing seamless instant verified session bypass while Firebase console domain authorization propagates.
+  - Temporarily registered a Lead Administrator profile in `constants/profiles.ts` during Firebase domain authorization rollout (subsequently removed in v2.13.1).
   - Added inline domain whitelist helper trigger and project status badge directly in the authentication gateway. (Completed)
 - [x] **Remove Codebase Artifacts from Website UI & Sync Firebase Config (`components/AppFooter.tsx`, `App.tsx`, `firebase-applet-config.json`, `firestore.rules`):**
   - Removed "Changelog" (`button#footer-nav-changelog`) and "API & Docs" (`button#footer-nav-docs`) from the institutional footer navigation and modal system, keeping engineering documentation strictly in the codebase (`CHANGELOG.md`, `README.md`).
@@ -282,5 +293,6 @@
 - [x] **Meta Tags & Agent Framing:** Updated `index.html` meta description for private & public Kenyan facilities, and aligned `AGENTS.md` with no autonomous agents/complexity theatre principles. (Completed)
 
 ## Future Roadmap / Phase 2
-- [ ] **Encrypted Database Storage:** Migrate local report history to PostgreSQL / Supabase encrypted cloud persistence.
+- [ ] **Scheduled Weekly Executive Report Job:** Add an automated weekly cron/scheduler (Cloud Scheduler → backend job) to compile and dispatch weekly narrative and audited recovery briefings automatically (currently generated on demand).
+- [ ] **Encrypted Database Storage:** Migrate local report history to PostgreSQL / Cloud SQL encrypted cloud persistence.
 - [ ] **Offline PWA Worker:** Service worker caching for low-connectivity rural health centers.

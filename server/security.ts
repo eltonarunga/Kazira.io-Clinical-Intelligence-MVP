@@ -1,8 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import { sanitizeInput } from '../utils/sanitize';
+import { serverEnv, getAllowedCspConnectOrigins } from './env';
 
 // =========================================================================
 // 1. RATE LIMITING MIDDLEWARE (Sliding Window in Memory)
@@ -14,8 +13,8 @@ interface RateBucket {
 
 const rateLimitStore = new Map<string, RateBucket>();
 
-// Clean up stale buckets every 5 minutes
-setInterval(() => {
+// Clean up stale buckets every 5 minutes (unref so tests and graceful shutdowns exit cleanly)
+const rateLimitCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [key, bucket] of rateLimitStore.entries()) {
     if (now > bucket.resetTime) {
@@ -23,6 +22,7 @@ setInterval(() => {
     }
   }
 }, 5 * 60 * 1000);
+rateLimitCleanupTimer.unref?.();
 
 export function createRateLimiter(options: {
   windowMs: number;
@@ -78,21 +78,23 @@ export function applySecurityHeaders(req: Request, res: Response, next: NextFunc
   res.setHeader('X-XSS-Protection', '1; mode=block');
 
   // Strict Transport Security (HSTS)
-  if (process.env.NODE_ENV === 'production') {
+  if (serverEnv.isProd) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
 
-  // Content Security Policy - allowing fonts, scripts, Firebase and Google Auth, and iFrame embedding in AI Studio
+  // Content Security Policy — integrates validated outbound DHIS2/FHIR origins from serverEnv
+  const integrationOrigins = getAllowedCspConnectOrigins().join(' ');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://fonts.googleapis.com https://apis.google.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' https://dhis2.health.go.ke https://kenyaemr.health.go.ke https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.google.com https://accounts.google.com wss://*.firebaseio.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; frame-ancestors 'self' https://*.google.com https://*.run.app https://aistudio.google.com https://ai.studio;"
+    `default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://fonts.googleapis.com https://apis.google.com https://*.firebaseapp.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https:; connect-src 'self' ${integrationOrigins} https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.google.com https://accounts.google.com wss://*.firebaseio.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; frame-ancestors 'self' https://*.google.com https://*.run.app https://aistudio.google.com https://ai.studio;`
   );
 
-  // Block sensitive file traversal & hidden file discovery (.env, .git, etc.)
+  // Block sensitive file traversal & hidden file discovery (.env, .git, .session_secret)
   const lowerPath = req.path.toLowerCase();
   if (
     lowerPath.includes('.env') ||
-    lowerPath.includes('.git')
+    lowerPath.includes('.git') ||
+    lowerPath.includes('.session_secret')
   ) {
     res.status(403).json({ error: 'Access forbidden: Protected statutory resource.' });
     return;
@@ -122,54 +124,10 @@ export function sanitizePayload<T>(input: T): T {
 }
 
 // =========================================================================
-// 4. PASSWORD & AUTHENTICATION CRYPTOGRAPHY (SHA-256 + Salt)
+// 4. SESSION TOKEN CRYPTOGRAPHY (HMAC SHA-256 via serverEnv)
 // =========================================================================
-function resolveAuthSecret(): string {
-  const envSecret = process.env.AUTH_SECRET;
-
-  if (envSecret && envSecret.trim().length >= 16 && envSecret !== 'kazira-kdpa-sovereign-salt-2026') {
-    return envSecret.trim();
-  }
-
-  // Resilient cryptographic fallback:
-  // When AUTH_SECRET is not explicitly injected by the cloud deployment environment (e.g. Cloud Run, Vercel),
-  // retrieve or generate an unguessable 256-bit cryptographic secret for this runtime instance.
-  // This guarantees tokens cannot be forged by external callers using public strings from the repository,
-  // while ensuring zero container crash on deployment startup.
-  const globalKey = '__kazira_runtime_auth_secret';
-  if ((global as any)[globalKey]) {
-    return (global as any)[globalKey];
-  }
-
-  // Attempt to read previously generated secret from disk if data dir is available
-  try {
-    const keyFile = path.join(process.cwd(), 'data', '.session_secret');
-    if (fs.existsSync(keyFile)) {
-      const stored = fs.readFileSync(keyFile, 'utf-8').trim();
-      if (stored.length >= 32) {
-        (global as any)[globalKey] = stored;
-        return stored;
-      }
-    }
-  } catch {}
-
-  // Generate a cryptographically secure random 256-bit key
-  const generated = crypto.randomBytes(32).toString('hex');
-  (global as any)[globalKey] = generated;
-
-  try {
-    const dataDir = path.join(process.cwd(), 'data');
-    if (!fs.existsSync(dataDir)) {
-      fs.mkdirSync(dataDir, { recursive: true });
-    }
-    fs.writeFileSync(path.join(dataDir, '.session_secret'), generated, 'utf-8');
-  } catch {}
-
-  return generated;
-}
-
-const AUTH_SECRET = resolveAuthSecret();
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours validity
+const AUTH_SECRET = serverEnv.session.secret;
+const SESSION_TTL_MS = serverEnv.session.ttlMs;
 
 export function generateSessionToken(userId: string, role: string, facilityCode?: string): string {
   const timestamp = Date.now();

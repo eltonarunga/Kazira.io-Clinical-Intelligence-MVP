@@ -1,19 +1,20 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { MetricSummary } from '../types';
 import { NARRATIVE_AGENT_SYSTEM_PROMPT, AUDIT_AGENT_SYSTEM_PROMPT, METRIC_EXTRACTION_SYSTEM_PROMPT } from '../constants';
+import { getGeminiApiKey } from './env';
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey: string | null = null;
 const invalidKeys = new Set<string>();
 
 export function isGeminiActive(): boolean {
-  const key = process.env.GEMINI_API_KEY;
-  return Boolean(key && !invalidKeys.has(key) && key.trim() !== '' && key !== 'placeholder');
+  const key = getGeminiApiKey();
+  return Boolean(key && !invalidKeys.has(key));
 }
 
-export function getGeminiClient(overrideKey?: string): GoogleGenAI | null {
-  const key = overrideKey || process.env.GEMINI_API_KEY;
-  if (!key || invalidKeys.has(key) || key.trim() === '' || key === 'placeholder') {
+export function getGeminiClient(): GoogleGenAI | null {
+  const key = getGeminiApiKey();
+  if (!key || invalidKeys.has(key)) {
     return null;
   }
 
@@ -38,43 +39,35 @@ export function getGeminiClient(overrideKey?: string): GoogleGenAI | null {
   }
 }
 
+export function markGeminiKeyInvalidIfAuthError(err: unknown): void {
+  const key = getGeminiApiKey();
+  if (!key) return;
+  const msg = err instanceof Error ? err.message : String(err);
+  if (
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('API key not valid') ||
+    msg.includes('PERMISSION_DENIED')
+  ) {
+    invalidKeys.add(key);
+    if (cachedKey === key) {
+      cachedClient = null;
+      cachedKey = null;
+    }
+  }
+}
+
 async function safeGeminiCall<T>(
-  key: string,
   fn: (ai: GoogleGenAI) => Promise<T>
 ): Promise<T | null> {
-  const ai = getGeminiClient(key);
+  const ai = getGeminiClient();
   if (!ai) return null;
 
   try {
     return await fn(ai);
-  } catch (err: any) {
-    const msg = err?.message || String(err);
-    if (
-      msg.includes('API_KEY_INVALID') ||
-      msg.includes('API key not valid') ||
-      msg.includes('INVALID_ARGUMENT') ||
-      msg.includes('api_key') ||
-      msg.includes('400')
-    ) {
-      invalidKeys.add(key);
-      if (cachedKey === key) {
-        cachedClient = null;
-        cachedKey = null;
-      }
-    }
+  } catch (err: unknown) {
+    markGeminiKeyInvalidIfAuthError(err);
     return null;
   }
-}
-
-// Background silent initialization check
-if (process.env.GEMINI_API_KEY) {
-  const initKey = process.env.GEMINI_API_KEY;
-  safeGeminiCall(initKey, (ai) =>
-    ai.models.generateContent({
-      model: 'gemini-3.8-flash',
-      contents: 'check'
-    })
-  ).catch(() => {});
 }
 
 // Deterministic Metric Extraction Engine
@@ -248,10 +241,9 @@ function auditReportDeterministically(data: string, narrative: string): string {
 - **Confidence Scoring**: Confidence indicators (🟢 High / 🟡 Medium) calibrated accurately against encounter volume.`;
 }
 
-export async function generateNarrative(data: string, overrideKey?: string): Promise<string> {
-  const key = overrideKey || process.env.GEMINI_API_KEY;
-  if (key) {
-    const response = await safeGeminiCall(key, (ai) =>
+export async function generateNarrative(data: string): Promise<string> {
+  if (isGeminiActive()) {
+    const response = await safeGeminiCall((ai) =>
       ai.models.generateContent({
         model: 'gemini-3.8-flash',
         contents: `Analyze the following clinic data and generate an executive summary report. Use Markdown formatting. Data:\n\n${data}`,
@@ -269,10 +261,9 @@ export async function generateNarrative(data: string, overrideKey?: string): Pro
   return generateNarrativeDeterministically(data);
 }
 
-export async function auditReport(data: string, narrative: string, overrideKey?: string): Promise<string> {
-  const key = overrideKey || process.env.GEMINI_API_KEY;
-  if (key) {
-    const response = await safeGeminiCall(key, (ai) =>
+export async function auditReport(data: string, narrative: string): Promise<string> {
+  if (isGeminiActive()) {
+    const response = await safeGeminiCall((ai) =>
       ai.models.generateContent({
         model: 'gemini-3.8-flash',
         contents: `Audit the following narrative report against the raw data. Verify math and logic. Report any discrepancies or confirm accuracy.\n\nRaw Data:\n${data}\n\nNarrative:\n${narrative}`,
@@ -290,10 +281,9 @@ export async function auditReport(data: string, narrative: string, overrideKey?:
   return auditReportDeterministically(data, narrative);
 }
 
-export async function extractMetrics(data: string, overrideKey?: string): Promise<MetricSummary> {
-  const key = overrideKey || process.env.GEMINI_API_KEY;
-  if (key) {
-    const response = await safeGeminiCall(key, (ai) =>
+export async function extractMetrics(data: string): Promise<MetricSummary> {
+  if (isGeminiActive()) {
+    const response = await safeGeminiCall((ai) =>
       ai.models.generateContent({
         model: 'gemini-3.8-flash',
         contents: `Extract key metrics from the following clinic data. Data:\n\n${data}`,

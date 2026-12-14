@@ -20,8 +20,11 @@ export interface SystemStatus {
   };
   integrations: {
     dhis2Endpoint: string;
+    dhis2Mode?: 'live' | 'sandbox';
     fhirEndpoint: string;
+    fhirMode?: 'live' | 'sandbox';
     smsGateway: string;
+    smsMode?: 'live' | 'sandbox';
   };
   stats: {
     totalDebtsTracked: number;
@@ -176,7 +179,9 @@ export class ApiService {
   // Fetch Registered Profiles from Server
   public async fetchRegisteredProfiles(): Promise<UserProfile[]> {
     try {
-      const res = await fetch('/api/auth/profiles');
+      const res = await fetch('/api/auth/profiles', {
+        headers: getAuthHeaders()
+      });
       if (res.ok) {
         const data = await res.json();
         if (data.profiles && Array.isArray(data.profiles)) {
@@ -443,7 +448,7 @@ export class ApiService {
   }) {
     const res = await fetch('/api/dhis2/sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
@@ -455,7 +460,9 @@ export class ApiService {
 
   // Inbound FHIR
   public async fetchFHIREncounters(count: number = 20) {
-    const res = await fetch(`/api/fhir/encounters?count=${count}`);
+    const res = await fetch(`/api/fhir/encounters?count=${count}`, {
+      headers: getAuthHeaders()
+    });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || 'Failed to fetch FHIR encounters');
@@ -467,7 +474,7 @@ export class ApiService {
   public async dispatchSMS(recipient: string, message: string, category?: string) {
     const res = await fetch('/api/sms/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify({ recipient, message, category })
     });
     if (!res.ok) {

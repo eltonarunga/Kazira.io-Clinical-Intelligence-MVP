@@ -234,13 +234,13 @@ During the Week 11 auditing cycle, Kazira Clinical Intelligence evaluated all in
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 px-space-sm py-1 rounded bg-[#005235]/10 text-[#005235] dark:text-emerald-400 font-label-mono text-label-mono uppercase tracking-wider font-bold">
               <Sparkles size={14} className="text-[#005235] dark:text-emerald-400" />
-              Gemini for Healthcare Agent Preview
+              Clinical Skills &amp; Audit Workflows
             </span>
             <span className="font-label-mono text-label-mono text-gray-500 dark:text-zinc-400">
-              Nov 10, 2026 Architecture Integration
+              Preview Workflow Architecture
             </span>
             <span className="font-label-mono text-label-mono px-2 py-0.5 rounded bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-zinc-300 font-semibold">
-              KDPA 2019 / HIPAA Governed
+              KDPA 2019 &bull; Human-Reviewed
             </span>
           </div>
 
@@ -699,7 +699,7 @@ During the Week 11 auditing cycle, Kazira Clinical Intelligence evaluated all in
                     </div>
 
                     <p className="text-xs text-on-surface-variant">
-                      Under Kenya Data Protection Act 2019 and HIPAA governance, AI-identified clinical findings or unbilled items require explicit practitioner confirmation before committing to billing records.
+                      Under Kenya Data Protection Act 2019 governance, AI-identified clinical findings or unbilled items require explicit practitioner confirmation before committing to billing records.
                     </p>
 
                     {skillResult.humanSignOff.status === 'approved' ? (

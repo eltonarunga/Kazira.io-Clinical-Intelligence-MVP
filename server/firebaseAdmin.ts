@@ -1,24 +1,10 @@
 import { initializeApp, getApps, App } from 'firebase-admin/app';
 import { getAuth, Auth } from 'firebase-admin/auth';
 import { getFirestore, Firestore } from 'firebase-admin/firestore';
-import fs from 'fs';
-import path from 'path';
 import { UserProfile } from '../types';
+import { serverEnv } from './env';
 
-let projectId = process.env.FIREBASE_PROJECT_ID || 'kazira-io';
-let databaseId = process.env.FIRESTORE_DATABASE_ID || 'ai-studio-kaziraioclinicin-ed928fd1-5a41-4c48-ad3d-3be773cab9f4';
-
-try {
-  const configFile = path.join(process.cwd(), 'firebase-applet-config.json');
-  if (fs.existsSync(configFile)) {
-    const raw = fs.readFileSync(configFile, 'utf-8');
-    const parsed = JSON.parse(raw);
-    if (parsed.projectId) projectId = parsed.projectId;
-    if (parsed.firestoreDatabaseId) databaseId = parsed.firestoreDatabaseId;
-  }
-} catch (e) {
-  // fallback to defaults
-}
+const { projectId, databaseId } = serverEnv.firebase;
 
 const app: App = getApps().length > 0 ? getApps()[0] : initializeApp({
   projectId
@@ -105,26 +91,7 @@ export async function getUserProfileFromFirestore(
   idToken?: string, 
   clientProfile?: UserProfile
 ): Promise<UserProfile | null> {
-  // 1. If verified client profile was supplied during Google Auth, validate identity and return
-  if (clientProfile && typeof clientProfile === 'object') {
-    const matchesUid = clientProfile.id === uid;
-    const matchesEmail = email && clientProfile.email && clientProfile.email.toLowerCase() === email.toLowerCase();
-    if (matchesUid || matchesEmail) {
-      // Role protection: prevent self-assigning supervisory roles unless verified
-      let safeRole = clientProfile.role || 'facility_admin';
-      if (safeRole === 'moh' || safeRole === 'county_health') {
-        const isOfficial = email && (email.endsWith('.go.ke') || email.includes('moh') || email.includes('county'));
-        if (!isOfficial) safeRole = 'facility_admin';
-      }
-      return {
-        ...clientProfile,
-        id: uid,
-        role: safeRole
-      };
-    }
-  }
-
-  // 2. Query Cloud Firestore REST API using the caller's Firebase ID token
+  // 1. Authoritative lookup: Query Cloud Firestore REST API using the caller's verified Firebase ID token
   if (idToken) {
     const restDoc = await fetchFirestoreDocWithIdToken(`users/${uid}`, idToken);
     if (restDoc && restDoc.name && restDoc.facilityCode) {
@@ -135,22 +102,7 @@ export async function getUserProfileFromFirestore(
     }
   }
 
-  // 3. Check official registered profiles catalog (e.g., Lead Administrators, CMOs, Guest Evaluator)
-  try {
-    const { PROFILES } = await import('../constants/profiles');
-    const matchedProfile = PROFILES.find(p => 
-      p.id === uid || 
-      (email && p.email && p.email.toLowerCase() === email.toLowerCase())
-    );
-    if (matchedProfile) {
-      return {
-        ...matchedProfile,
-        id: uid
-      };
-    }
-  } catch {}
-
-  // 4. Try Firestore Admin SDK only if IAM permissions are available
+  // 2. Try Firestore Admin SDK if backend service account IAM permissions are available
   if (isFirestoreAdminAvailable) {
     try {
       const docRef = adminDb.collection('users').doc(uid);
@@ -179,6 +131,36 @@ export async function getUserProfileFromFirestore(
       } else {
         console.warn('[FirebaseAdmin] Firestore user profile notice:', err.message);
       }
+    }
+  }
+
+  // 3. Check official sample evaluator profiles catalog (never promotes external users to supervisory roles)
+  try {
+    const { PROFILES } = await import('../constants/profiles');
+    const matchedProfile = PROFILES.find(p =>
+      p.id === uid ||
+      (email && p.email && p.email.toLowerCase() === email.toLowerCase())
+    );
+    if (matchedProfile) {
+      return {
+        ...matchedProfile,
+        id: uid
+      };
+    }
+  } catch {}
+
+  // 4. Fallback to client-supplied profile from verified Google Sign-In (strictly capped to facility_admin)
+  if (clientProfile && typeof clientProfile === 'object') {
+    const matchesUid = clientProfile.id === uid;
+    const matchesEmail = email && clientProfile.email && clientProfile.email.toLowerCase() === email.toLowerCase();
+    if (matchesUid || matchesEmail) {
+      return {
+        ...clientProfile,
+        id: uid,
+        email: email || clientProfile.email,
+        // Never allow client-supplied payloads to self-assign supervisory roles (moh / county_health)
+        role: clientProfile.role === 'guest' ? 'guest' : 'facility_admin'
+      };
     }
   }
 

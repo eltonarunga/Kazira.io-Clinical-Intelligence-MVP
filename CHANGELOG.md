@@ -4,6 +4,48 @@ All notable changes to the Kazira.io project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.13.1] - 2026-12-08
+
+### Security Hardening, Lockfile Sync & Docs Alignment
+- **Git Hygiene & Runtime Secret Exclusion (`.gitignore`):**
+  - Expanded `.gitignore` to ignore all `.env*` files (preserving `!.env.example`) and the full `data/` directory so local stores and ephemeral artifacts are never tracked (`data/.session_secret` already deleted in v2.13.0).
+- **Dependency Lockfile Sync (`package-lock.json`):**
+  - Synchronized `package-lock.json` with `package.json` so `npm ci` passes cleanly across CI and deployment environments.
+- **Profile Hygiene & Guest Role Bug Fix (`constants/profiles.ts`):**
+  - Removed the hardcoded personal email profile from `PROFILES` and standardized `DEFAULT_PROFILE` on the synthetic evaluator profile (`Dr. Amina Mutua, MBChB`).
+  - Fixed `GUEST_PROFILE` resolving by fragile index (`PROFILES[2]`, which pointed to `county_health`) by looking up `user-guest-auditor` (`role: 'guest'`) explicitly.
+- **Backend Authentication & Access-Control Hardening (`server.ts`, `server/firebaseAdmin.ts`, `services/apiService.ts`, `App.tsx`):**
+  - Reordered `getUserProfileFromFirestore` to consult authoritative Firestore records first and removed email-substring supervisory role escalation (`moh` / `county_health`) from client-supplied profile fallbacks.
+  - Required a verified Firebase ID token on `POST /api/auth/register` and locked self-registered accounts to `facility_admin`.
+  - Restricted `GET /api/auth/profiles` to verified supervisory roles (`moh`, `county_health`).
+  - Enforced `requireAuth` Bearer session verification on `/api/ai/*`, `/api/reconcile/*`, `/api/dhis2/sync`, `/api/fhir/encounters`, and `/api/sms/send`, attaching auth headers across `apiService` methods.
+- **Deployment Config & Documentation Reconciliation (`vercel.json`, `README.md`, `tasks.md`, `components/views/AiAuditView.tsx`, `server/healthcareSkills.ts`):**
+  - Updated `vercel.json` rewrite rule to `/((?!api/).*)` so `/api/*` paths are not silently rewritten to `index.html` on static hosting.
+  - Softened overstated HIPAA certification and release-date wording to reflect KDPA 2019 governance (`DPIA In Progress`) and human-reviewed clinical workflows.
+  - Added an authoritative implementation reconciliation table in `README.md` covering AI provider (Gemini), stack (Vite/React 19/Express 5/Firestore), human-gated AI scope, dual-path positioning, on-demand vs. scheduled weekly reports, and Node.js container hosting.
+
+## [2.13.0] - 2026-12-08
+
+### Centralized Environment Variable Architecture
+- **Typed Server Configuration Module (`server/env.ts`):**
+  - Replaced scattered, unvalidated `process.env` reads across `server.ts`, `server/gemini.ts`, `server/security.ts`, `server/firebaseAdmin.ts`, and `server/integrations.ts` with a single frozen, strictly validated configuration object (`serverEnv`).
+  - Added zero-dependency local `.env.local` / `.env` loading respecting standard precedence (`host runtime env > .env.local > .env`) without overwriting injected cloud secrets.
+  - Added strict validation for `PORT` (1–65535), `NODE_ENV`, rate-limit tuning, session TTL, placeholder secret rejection, and outbound URL validation blocking loopback, private RFC1918, and cloud metadata hosts.
+  - Fixed Firebase configuration precedence so explicit `FIREBASE_PROJECT_ID` and `FIRESTORE_DATABASE_ID` environment variables override `firebase-applet-config.json`.
+  - Replaced plaintext `data/.session_secret` file persistence with an ephemeral in-memory 256-bit random signing fallback when `AUTH_SECRET` is unset, and deleted the old disk file.
+  - Added secret-free startup summary logging (`logStartupEnvSummary`) and diagnostics (`getEnvDiagnostics`).
+- **Strict Server-Only API Key Boundary (`server.ts`, `server/gemini.ts`, `server/healthcareSkills.ts`):**
+  - Removed client-supplied `x-gemini-api-key` header overrides so Gemini calls strictly use server-side `GEMINI_API_KEY`.
+  - Removed unsolicited module-import Gemini API probe call to save quota and keep startup/tests fast.
+- **Live/Sandbox Integration Wiring (`server/integrations.ts`):**
+  - Connected DHIS2, KenyaEMR FHIR R4, and Africa's Talking SMS gateways to validated `serverEnv` endpoints and credentials with bounded request timeouts (`live` mode when tokens are set, `sandbox` fallback otherwise).
+  - Derived CSP `connect-src` integration origins dynamically from validated `DHIS2_BASE_URL` and `KENYAEMR_FHIR_BASE_URL`.
+- **Typed Client Environment Wrapper (`utils/env.ts`, `vite-env.d.ts`, `utils/analytics.ts`):**
+  - Replaced browser-side `process.env.NODE_ENV` check with `clientEnv.isDev` backed strictly by Vite `import.meta.env`.
+- **Templates, Git Hygiene & Tests (`.env.example`, `.gitignore`, `tests/envConfig.test.ts`):**
+  - Updated `.env.example` with categorized, secret-free placeholders and added `.gitignore` to protect local `.env*` files.
+  - Added unit tests covering env parsing, precedence, port/URL validation, placeholder rejection, session secret resolution, Firebase override precedence, and secret-free diagnostics.
+
 ## [2.12.1] - 2026-12-08
 
 ### Dead & Duplicate Code Cleanup

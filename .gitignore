@@ -1,0 +1,12 @@
+# Dependencies & build output
+node_modules/
+dist/
+*.log
+
+# Local environment secrets (keep .env.example tracked)
+.env*
+!.env.example
+
+# Ephemeral runtime data & secrets
+data/
+.DS_Store

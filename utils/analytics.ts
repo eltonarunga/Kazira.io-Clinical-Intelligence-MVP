@@ -2,6 +2,7 @@
 // Tracks interface telemetry without collecting Personally Identifiable Information (PII)
 
 import { safeStorage } from './storage';
+import { clientEnv } from './env';
 
 export type EventName = 
   | 'app_launched'
@@ -52,7 +53,7 @@ export const trackEvent = (eventName: EventName, properties?: EventProperties) =
   delete sanitizedProps.idNumber;
   delete sanitizedProps.phoneNumber;
 
-  if (process.env.NODE_ENV === 'development') {
+  if (clientEnv.isDev) {
     console.log(`[Kazira Analytics] ${eventName}`, sanitizedProps);
   }
 
