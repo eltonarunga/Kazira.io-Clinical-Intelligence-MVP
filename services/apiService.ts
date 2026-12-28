@@ -1,6 +1,27 @@
-import { DebtItem, RecoveryLogEntry, BaselineConfig, ReportOutput, ShaClaim, UserProfile } from '../types';
+import {
+  DebtItem,
+  RecoveryLogEntry,
+  BaselineConfig,
+  ReportOutput,
+  ShaClaim,
+  UserProfile,
+  FacilityMember,
+  FacilityMemberRole,
+} from '../types';
 import { safeStorage } from '../utils/storage';
 import { INITIAL_DEBT_ITEMS, INITIAL_RECOVERY_ENTRIES, DEFAULT_BASELINE_CONFIG } from '../constants/sampleDebts';
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
 
 export interface SystemStatus {
   status: string;
@@ -50,12 +71,38 @@ export function getAuthHeaders(targetFacilityCode?: string): Record<string, stri
 }
 
 export class ApiService {
+  private onUnauthorized: ((reason?: string) => void) | null = null;
+
+  public setUnauthorizedHandler(handler: ((reason?: string) => void) | null): void {
+    this.onUnauthorized = handler;
+  }
+
+  private notifyIfUnauthorized(res: Response, serverMessage?: string): void {
+    if (res.status === 401 && this.onUnauthorized) {
+      this.onUnauthorized(serverMessage || 'Your session expired. Please sign in again.');
+    }
+  }
+
+  private async throwForHttpError(res: Response, fallbackMessage: string): Promise<never> {
+    const err = await res.json().catch(() => ({}));
+    const message = err.error || fallbackMessage;
+    this.notifyIfUnauthorized(res, message);
+    throw new ApiError(message, res.status, err.code);
+  }
+
   private getHeaders(_isGuest: boolean = true, targetFacilityCode?: string): Record<string, string> {
     return getAuthHeaders(targetFacilityCode);
   }
 
+  public clearSession(): void {
+    safeStorage.removeItem('kazira_auth_token');
+  }
+
   // Authentication via Verified Firebase ID Token
-  public async loginWithFirebaseIdToken(idToken: string, profile?: UserProfile): Promise<{ success: boolean; token?: string; user?: any; error?: string }> {
+  public async loginWithFirebaseIdToken(
+    idToken: string,
+    profile?: UserProfile
+  ): Promise<{ success: boolean; status?: number; code?: string; token?: string; profile?: UserProfile; user?: any; error?: string }> {
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -65,12 +112,17 @@ export class ApiService {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success && data.token) {
         safeStorage.setItem('kazira_auth_token', data.token);
-        return data;
+        return { ...data, status: res.status };
       }
-      return { success: false, error: data.error || 'Firebase authentication failed.' };
+      return {
+        success: false,
+        status: res.status,
+        code: data.code,
+        error: data.error || 'Firebase authentication failed.',
+      };
     } catch (e: any) {
       console.warn('[ApiService] Firebase ID token login request notice:', e);
-      return { success: false, error: e.message };
+      return { success: false, error: e.message || 'Network error during sign-in.' };
     }
   }
 
@@ -105,30 +157,113 @@ export class ApiService {
     return guestRes.token || null;
   }
 
-  // Legacy or demo login fallback
-  public async login(emailOrMfl: string, password?: string, role?: string): Promise<{ success: boolean; token?: string }> {
+  public async login(_emailOrMfl: string, _password?: string, _role?: string): Promise<{ success: boolean; token?: string }> {
     return await this.loginGuest();
   }
 
   // Register New Facility & Admin
-  public async registerFacility(profile: UserProfile, password?: string, idToken?: string): Promise<{ success: boolean; profile?: UserProfile; token?: string; error?: string }> {
+  public async registerFacility(
+    profile: UserProfile,
+    _password?: string,
+    idToken?: string
+  ): Promise<{ success: boolean; status?: number; code?: string; profile?: UserProfile; token?: string; error?: string }> {
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile, password, idToken })
+        body: JSON.stringify({ profile, idToken })
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
         if (data.token) {
           safeStorage.setItem('kazira_auth_token', data.token);
         }
-        return data;
+        return { ...data, status: res.status };
       }
-      return { success: false, error: data.error || 'Failed to register facility.' };
+      return {
+        success: false,
+        status: res.status,
+        code: data.code,
+        error: data.error || 'Failed to register facility.',
+      };
     } catch (e: any) {
       console.warn('[ApiService] Server registration request failed:', e);
       return { success: false, error: e.message || 'Network error during facility registration.' };
+    }
+  }
+
+  // Update authenticated user's editable profile fields
+  public async updateProfile(patch: {
+    name?: string;
+    title?: string;
+    department?: string;
+    phone?: string;
+  }): Promise<UserProfile> {
+    const res = await fetch('/api/auth/profile', {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(data.error || 'Failed to update profile.', res.status, data.code);
+    }
+    return data.profile as UserProfile;
+  }
+
+  // Facility Team & RBAC Management
+  public async fetchFacilityMembers(targetFacilityCode?: string): Promise<FacilityMember[]> {
+    const res = await fetch('/api/facility/members', {
+      headers: getAuthHeaders(targetFacilityCode),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(data.error || 'Failed to load team members.', res.status, data.code);
+    }
+    return Array.isArray(data.members) ? data.members : [];
+  }
+
+  public async addFacilityMember(
+    input: { email: string; name: string; role: FacilityMemberRole; department?: string },
+    targetFacilityCode?: string
+  ): Promise<FacilityMember> {
+    const res = await fetch('/api/facility/members', {
+      method: 'POST',
+      headers: getAuthHeaders(targetFacilityCode),
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(data.error || 'Failed to invite team member.', res.status, data.code);
+    }
+    return data.member as FacilityMember;
+  }
+
+  public async updateFacilityMember(
+    memberId: string,
+    patch: { role?: FacilityMemberRole; status?: 'active' | 'invited' | 'suspended'; department?: string },
+    targetFacilityCode?: string
+  ): Promise<FacilityMember> {
+    const res = await fetch(`/api/facility/members/${encodeURIComponent(memberId)}`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(targetFacilityCode),
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(data.error || 'Failed to update team member.', res.status, data.code);
+    }
+    return data.member as FacilityMember;
+  }
+
+  public async removeFacilityMember(memberId: string, targetFacilityCode?: string): Promise<void> {
+    const res = await fetch(`/api/facility/members/${encodeURIComponent(memberId)}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(targetFacilityCode),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new ApiError(data.error || 'Failed to remove team member.', res.status, data.code);
     }
   }
 
@@ -176,7 +311,7 @@ export class ApiService {
     return '';
   }
 
-  // Fetch Registered Profiles from Server
+  // Fetch Registered Profiles from Server (supervisory roles only)
   public async fetchRegisteredProfiles(): Promise<UserProfile[]> {
     try {
       const res = await fetch('/api/auth/profiles', {
@@ -237,6 +372,10 @@ export class ApiService {
           safeStorage.setItem(cacheKey, JSON.stringify(data.debts));
           return data.debts;
         }
+      } else if (res.status === 401) {
+        const err = await res.json().catch(() => ({}));
+        this.notifyIfUnauthorized(res, err.error);
+        return isGuest ? INITIAL_DEBT_ITEMS : [];
       }
     } catch (e) {
       console.warn('[ApiService] Failed to fetch debts from server, checking local cache');
@@ -267,7 +406,11 @@ export class ApiService {
         const data = await res.json();
         return data.debt || item;
       }
+      if (res.status >= 400 && res.status < 500) {
+        await this.throwForHttpError(res, 'Debt item rejected by server.');
+      }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Server debt save failed, cached locally');
     }
     return item;
@@ -283,12 +426,17 @@ export class ApiService {
       });
       if (res.ok) {
         const data = await res.json();
+        const saved: DebtItem[] = Array.isArray(data.debts) ? data.debts : items;
         const current = await this.fetchDebts(isGuest, facilityCode);
-        const merged = [...items, ...current.filter(c => !items.some(i => i.id === c.id))];
+        const merged = [...saved, ...current.filter(c => !saved.some(i => i.id === c.id))];
         safeStorage.setItem(cacheKey, JSON.stringify(merged));
-        return data.debts || items;
+        return saved;
+      }
+      if (res.status >= 400 && res.status < 500) {
+        await this.throwForHttpError(res, 'Batch debt import rejected.');
       }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Server batch debt save failed, caching locally');
     }
     const current = await this.fetchDebts(isGuest, facilityCode);
@@ -297,18 +445,29 @@ export class ApiService {
     return items;
   }
 
-  public async updateDebtItem(id: string, updates: Partial<DebtItem>, isGuest: boolean = true, facilityCode?: string): Promise<DebtItem | null> {
+  public async updateDebtItem(
+    id: string,
+    updates: Partial<DebtItem>,
+    isGuest: boolean = true,
+    facilityCode?: string,
+    expectedVersion?: number
+  ): Promise<DebtItem | null> {
     try {
-      const res = await fetch(`/api/debts/${id}`, {
+      const payload = expectedVersion !== undefined ? { ...updates, expectedVersion } : updates;
+      const res = await fetch(`/api/debts/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: this.getHeaders(isGuest, facilityCode),
-        body: JSON.stringify(updates)
+        body: JSON.stringify(payload)
       });
       if (res.ok) {
         const data = await res.json();
-        return data.debt;
+        return data.debt || null;
+      }
+      if (res.status === 409 || res.status === 401 || res.status === 403 || res.status === 400) {
+        await this.throwForHttpError(res, 'Could not update debt record.');
       }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Server debt update failed');
     }
     return null;
@@ -316,10 +475,13 @@ export class ApiService {
 
   public async deleteDebtItem(id: string, isGuest: boolean = true, facilityCode?: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/debts/${id}`, {
+      const res = await fetch(`/api/debts/${encodeURIComponent(id)}`, {
         method: 'DELETE',
         headers: this.getHeaders(isGuest, facilityCode)
       });
+      if (res.status === 401) {
+        this.notifyIfUnauthorized(res);
+      }
       return res.ok;
     } catch (e) {
       console.warn('[ApiService] Server debt deletion failed');
@@ -341,6 +503,10 @@ export class ApiService {
           safeStorage.setItem(cacheKey, JSON.stringify(data.entries));
           return data.entries;
         }
+      } else if (res.status === 401) {
+        const err = await res.json().catch(() => ({}));
+        this.notifyIfUnauthorized(res, err.error);
+        return isGuest ? INITIAL_RECOVERY_ENTRIES : [];
       }
     } catch (e) {
       console.warn('[ApiService] Failed to fetch recovery log from server, checking cache');
@@ -368,7 +534,11 @@ export class ApiService {
         const data = await res.json();
         return data.entry || entry;
       }
+      if (res.status >= 400 && res.status < 500) {
+        await this.throwForHttpError(res, 'Recovery entry rejected by server.');
+      }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Server recovery entry save failed');
     }
     return entry;
@@ -401,7 +571,11 @@ export class ApiService {
         const data = await res.json();
         return data.config;
       }
+      if (res.status >= 400 && res.status < 500) {
+        await this.throwForHttpError(res, 'Baseline configuration rejected by server.');
+      }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Baseline config update failed');
     }
     return { ...DEFAULT_BASELINE_CONFIG, ...config };
@@ -425,12 +599,16 @@ export class ApiService {
 
   public async saveReport(report: ReportOutput, isGuest: boolean = true, facilityCode?: string): Promise<void> {
     try {
-      await fetch('/api/reports', {
+      const res = await fetch('/api/reports', {
         method: 'POST',
         headers: this.getHeaders(isGuest, facilityCode),
         body: JSON.stringify(report)
       });
+      if (!res.ok && res.status >= 400 && res.status < 500) {
+        await this.throwForHttpError(res, 'Failed to save report.');
+      }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Report server persistence failed');
     }
   }
@@ -503,6 +681,10 @@ export class ApiService {
           safeStorage.setItem(cacheKey, JSON.stringify(data.claims));
           return data.claims;
         }
+      } else if (res.status === 401) {
+        const err = await res.json().catch(() => ({}));
+        this.notifyIfUnauthorized(res, err.error);
+        return [];
       }
     } catch (e) {
       console.warn('[ApiService] Server claims fetch failed, loading local storage cache');
@@ -530,24 +712,39 @@ export class ApiService {
         const data = await res.json();
         return data.claim || claim;
       }
+      if (res.status >= 400 && res.status < 500) {
+        await this.throwForHttpError(res, 'Claim rejected by server.');
+      }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Server claim save failed');
     }
     return claim;
   }
 
-  public async updateClaim(id: string, updates: Partial<ShaClaim>, isGuest: boolean = true, facilityCode?: string): Promise<ShaClaim | null> {
+  public async updateClaim(
+    id: string,
+    updates: Partial<ShaClaim>,
+    isGuest: boolean = true,
+    facilityCode?: string,
+    expectedVersion?: number
+  ): Promise<ShaClaim | null> {
     try {
+      const payload = expectedVersion !== undefined ? { ...updates, expectedVersion } : updates;
       const res = await fetch(`/api/claims/${encodeURIComponent(id)}`, {
         method: 'PUT',
         headers: this.getHeaders(isGuest, facilityCode),
-        body: JSON.stringify(updates)
+        body: JSON.stringify(payload)
       });
       if (res.ok) {
         const data = await res.json();
         return data.claim || null;
       }
+      if (res.status === 409 || res.status === 401 || res.status === 403 || res.status === 400) {
+        await this.throwForHttpError(res, 'Could not update SHA claim.');
+      }
     } catch (e) {
+      if (e instanceof ApiError) throw e;
       console.warn('[ApiService] Server claim update failed');
     }
     return null;

@@ -6,7 +6,7 @@
 [![AI Engine](https://img.shields.io/badge/AI%20Engine-Google%20Gemini%20%7C%203.8%20%26%202.5-4285f4.svg)](#clinical-workflow-skills-architecture)
 [![Compliance](https://img.shields.io/badge/Compliance-KDPA%202019%20%7C%20DPIA%20In%20Progress-amber.svg)](#data-protection--privacy-kdpa-2019)
 [![Interoperability](https://img.shields.io/badge/Interoperability-HL7%20FHIR%20R4%20%7C%20DHIS2%20%7C%20SMART-orange.svg)](#kenyan-health-system-interoperability)
-[![Tests](https://img.shields.io/badge/Tests-23%20Passing%20(100%25)-emerald.svg)](#verification--quality-assurance)
+[![Tests](https://img.shields.io/badge/Tests-46%20Passing%20(100%25)-emerald.svg)](#verification--quality-assurance)
 
 ---
 
@@ -64,9 +64,11 @@ Kazira runs as a full-stack Express + Vite application with strict separation be
 ┌───────────────────────────────────────────────────────────────────────────────────────────────┐
 │ Server-Side Application Layer (Express 5 running on Node.js, Port 3000)                       │
 │                                                                                               │
-│  ├── /api/auth/login          ──► Issues session token bound to verified Firebase ID & DB     │
-│  ├── /api/auth/register       ──► Onboards new hospital facility & administrator profile      │
-│  ├── /api/auth/verify-session ──► Cryptographic HMAC SHA-256 session token verification       │
+│  ├── /api/auth/login          ──► Issues v2 HMAC token bound to verified Firebase ID & DB     │
+│  ├── /api/auth/register       ──► Conflict-safe onboarding of hospital & admin profile        │
+│  ├── /api/auth/profile        ──► Authenticated practitioner profile read & self-update       │
+│  ├── /api/facility/members    ──► Multi-user facility team & RBAC management (CRUD)           │
+│  ├── /api/auth/verify-session ──► Cryptographic HMAC SHA-256 v2 session verification          │
 │  ├── /api/reconcile/billing   ──► Deterministic procedure vs invoice algorithmic engine       │
 │  ├── /api/ai/healthcare-skills──► Gemini for Healthcare Agent (5 skills, multi-step traces)   │
 │  ├── /api/ai/narrative        ──► Calls Gemini Flash (Synthesizes executive clinical data)    │

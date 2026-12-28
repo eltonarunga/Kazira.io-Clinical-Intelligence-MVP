@@ -33,6 +33,7 @@ import {
   signOffHealthcareSkill,
   getHealthcareSkillHistory 
 } from '../../services/geminiService';
+import { apiService } from '../../services/apiService';
 
 interface AiAuditViewProps {
   onTriggerAudit: () => void;
@@ -148,8 +149,6 @@ export const AiAuditView: React.FC<AiAuditViewProps> = ({
         skillResult.id,
         status,
         reviewerNotes,
-        activeProfile?.name || 'Dr. Amina Mutua',
-        activeProfile?.title || 'Lead Clinical Reviewer',
         true
       );
 
@@ -157,9 +156,9 @@ export const AiAuditView: React.FC<AiAuditViewProps> = ({
         ...prev,
         humanSignOff: {
           status,
-          reviewedBy: activeProfile?.name || 'Dr. Amina Mutua',
+          reviewedBy: activeProfile?.name || 'Clinical Reviewer',
           reviewedAt: new Date().toISOString(),
-          reviewerRole: activeProfile?.title || 'Lead Clinical Reviewer',
+          reviewerRole: activeProfile?.title || 'Authorized Reviewer',
           reviewerNotes
         }
       } : null);
@@ -169,23 +168,33 @@ export const AiAuditView: React.FC<AiAuditViewProps> = ({
         status === 'approved' ? 'Clinical Sign-Off Approved' : 'Review Recorded',
         status === 'approved'
           ? 'Findings approved and unbilled items synced to facility debt ledger.'
-          : 'Decision recorded in sovereign KDPA audit log.',
+          : 'Decision recorded in facility audit log.',
         'success'
       );
     } catch (e: any) {
       setIsSubmittingSignOff(false);
-      onShowToast('Sign-Off Notice', 'Decision recorded in local session ledger.', 'info');
+      onShowToast('Sign-Off Failed', e?.message || 'Unable to save clinical sign-off on the server.', 'warn');
     }
   };
 
-  // Test individual connector
-  const handleTestConnector = (id: string, name: string) => {
+  // Check individual connector via backend status endpoint
+  const handleTestConnector = async (id: string, name: string) => {
     setTestingConnectorId(id);
-    onShowToast('Pinging Connector', `Testing TLS 1.3 connection to ${name}...`, 'info');
-    setTimeout(() => {
+    onShowToast('Checking Connector', `Querying backend status for ${name}...`, 'info');
+    try {
+      const start = performance.now();
+      const status = await apiService.getSystemStatus(Boolean(isGuest), activeProfile?.facilityCode);
+      const elapsed = Math.round(performance.now() - start);
+      if (!status) {
+        onShowToast('Backend Unreachable', `Could not reach backend to verify ${name}.`, 'warn');
+        return;
+      }
+      onShowToast('Connector Checked', `${name} status retrieved via backend in ${elapsed}ms.`, 'success');
+    } catch {
+      onShowToast('Check Failed', `Unable to verify ${name} status.`, 'warn');
+    } finally {
       setTestingConnectorId(null);
-      onShowToast('Connector Verified', `${name} responded in 42ms with HTTP 200 OK.`, 'success');
-    }, 900);
+    }
   };
 
   // Dual-Loop default mock texts
@@ -922,25 +931,29 @@ During the Week 11 auditing cycle, Kazira Clinical Intelligence evaluated all in
                   <div className="p-space-base rounded bg-surface-container-low border border-outline-variant/20">
                     <span className="font-label-caps text-label-caps uppercase text-on-surface-variant font-semibold">Gross Inflow</span>
                     <div className="font-data-metric-lg text-xl sm:text-2xl text-on-surface font-bold mt-1">
-                      {latestReport?.metrics?.revenueThisWeek ? `KES ${latestReport.metrics.revenueThisWeek.toLocaleString()}` : defaultMetrics.grossInflow}
+                      {latestReport?.metrics?.revenueThisWeek !== undefined
+                        ? `KES ${latestReport.metrics.revenueThisWeek.toLocaleString()}`
+                        : (showDemoData ? defaultMetrics.grossInflow : 'KES 0')}
                     </div>
                   </div>
                   <div className="p-space-base rounded bg-surface-container-low border border-outline-variant/20">
                     <span className="font-label-caps text-label-caps uppercase text-secondary font-semibold">Unbilled Gaps</span>
                     <div className="font-data-metric-lg text-xl sm:text-2xl text-secondary font-bold mt-1">
-                      {latestReport?.metrics?.unbilledRevenueKes ? `KES ${latestReport.metrics.unbilledRevenueKes.toLocaleString()}` : defaultMetrics.unbilledGaps}
+                      {latestReport?.metrics?.unbilledRevenueKes !== undefined
+                        ? `KES ${latestReport.metrics.unbilledRevenueKes.toLocaleString()}`
+                        : (showDemoData ? defaultMetrics.unbilledGaps : 'KES 0')}
                     </div>
                   </div>
                   <div className="p-space-base rounded bg-surface-container-low border border-outline-variant/20">
                     <span className="font-label-caps text-label-caps uppercase text-[#005235] dark:text-emerald-400 font-semibold">Kazira Recovered</span>
                     <div className="font-data-metric-lg text-xl sm:text-2xl text-[#005235] dark:text-emerald-400 font-bold mt-1">
-                      {defaultMetrics.kaziraRecovered}
+                      {showDemoData ? defaultMetrics.kaziraRecovered : 'KES 0'}
                     </div>
                   </div>
                   <div className="p-space-base rounded bg-surface-container-low border border-outline-variant/20">
-                    <span className="font-label-caps text-label-caps uppercase text-tertiary font-semibold">Confidence Score</span>
+                    <span className="font-label-caps text-label-caps uppercase text-tertiary font-semibold">Audit Status</span>
                     <div className="font-data-metric-lg text-xl sm:text-2xl text-tertiary font-bold mt-1">
-                      {defaultMetrics.confidenceScore}
+                      {hasReport ? 'Audited' : (showDemoData ? defaultMetrics.confidenceScore : '—')}
                     </div>
                   </div>
                 </div>
@@ -950,8 +963,8 @@ During the Week 11 auditing cycle, Kazira Clinical Intelligence evaluated all in
                 <pre className="p-space-base rounded bg-surface-container-lowest text-on-surface font-label-mono text-[11px] overflow-x-auto border border-outline-variant/30">
                   {JSON.stringify({
                     engine: 'Gemini for Healthcare Agent + Dual-Loop Verifier',
-                    facility: activeProfile?.facilityName || 'Nairobi West Memorial Hospital',
-                    mflCode: activeProfile?.facilityCode || '14920',
+                    facility: activeProfile?.facilityName || 'Unassigned Facility',
+                    mflCode: activeProfile?.facilityCode || 'UNASSIGNED',
                     kdpaCompliance: {
                       tokenization: 'SHA-256 HMAC Masking',
                       dataSovereignty: 'Local Node Edge Retention',

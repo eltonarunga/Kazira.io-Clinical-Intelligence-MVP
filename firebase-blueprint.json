@@ -2,43 +2,77 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Healthcare practitioner or administrator profile with KDPA 2019 permissions",
+      "description": "Healthcare practitioner or administrator profile with tenant scoping and KDPA 2019 permissions",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique user or auth identifier" },
+        "id": { "type": "string", "description": "Firebase Auth UID" },
         "name": { "type": "string", "description": "Full name of practitioner or administrator" },
         "title": { "type": "string", "description": "Professional clinical title or hospital role" },
-        "email": { "type": "string", "format": "email", "description": "Official healthcare or Google email" },
-        "role": { "type": "string", "enum": ["facility_admin", "county_health", "moh", "guest"], "description": "System role" },
+        "email": { "type": "string", "format": "email", "description": "Verified Google account email" },
+        "role": { "type": "string", "enum": ["facility_admin", "county_health", "moh", "guest"], "description": "Access role (supervisory roles granted server-side via /supervisors)" },
         "facilityName": { "type": "string", "description": "Name of affiliated Kenyan healthcare facility" },
         "facilityCode": { "type": "string", "description": "KMHFL Code or MOH identifier" },
         "facilityId": { "type": "string", "description": "Normalized facility partition identifier for tenant isolation" },
         "facilityType": { "type": "string", "enum": ["private", "public_faith"], "description": "Facility operational model" },
-        "avatarMonogram": { "type": "string", "maxLength": 4, "description": "2-character display initials" },
+        "avatarMonogram": { "type": "string", "description": "1-4 character display initials" },
         "avatarColor": { "type": "string", "description": "Tailwind color class for avatar badge" },
+        "isGuest": { "type": "boolean", "description": "True only for sandbox demo accounts" },
         "department": { "type": "string", "description": "Hospital department or clinical ward" },
         "phone": { "type": "string", "description": "Contact telephone number" },
-        "permissions": { "type": "array", "description": "Array of granted clinical privileges" },
+        "permissions": { "type": "array", "description": "Array of granted capability labels" },
         "createdAt": { "type": "string", "description": "ISO timestamp of account creation" },
         "updatedAt": { "type": "string", "description": "ISO timestamp of last account update" }
       },
       "required": ["id", "name", "email", "role", "facilityName", "facilityCode"]
+    },
+    "SupervisorGrant": {
+      "title": "SupervisorGrant",
+      "description": "Trusted server/admin-managed supervisory role grant (never writable by clients)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "role": { "type": "string", "enum": ["moh", "county_health"] },
+        "jurisdiction": { "type": "string" },
+        "grantedAt": { "type": "string" }
+      },
+      "required": ["uid", "role"]
     },
     "Facility": {
       "title": "Facility",
       "description": "Registered Kenyan health facility node",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Facility identifier / MFL code" },
+        "id": { "type": "string", "description": "Normalized facility partition ID" },
         "facilityName": { "type": "string", "description": "Hospital legal name" },
-        "facilityCode": { "type": "string", "description": "KMHFL 5-digit number" },
+        "facilityCode": { "type": "string", "description": "KMHFL code" },
         "facilityType": { "type": "string", "enum": ["private", "public_faith"] },
         "county": { "type": "string", "description": "Kenyan county jurisdiction" },
+        "adminUserId": { "type": "string", "description": "UID of primary facility administrator" },
         "adminEmail": { "type": "string", "format": "email" },
         "adminName": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
       },
-      "required": ["id", "facilityName", "facilityCode", "facilityType", "county"]
+      "required": ["id", "facilityName", "facilityCode", "facilityType", "adminUserId"]
+    },
+    "FacilityMember": {
+      "title": "FacilityMember",
+      "description": "Multi-user staff membership and role assignment within a facility tenant",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "facilityId": { "type": "string" },
+        "facilityCode": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "name": { "type": "string" },
+        "role": { "type": "string", "enum": ["facility_admin", "clinician", "billing_officer", "auditor"] },
+        "status": { "type": "string", "enum": ["active", "invited", "suspended"] },
+        "department": { "type": "string" },
+        "invitedBy": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "facilityId", "facilityCode", "email", "name", "role", "status", "invitedBy"]
     },
     "DebtItem": {
       "title": "DebtItem",
@@ -46,20 +80,35 @@
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "patientId": { "type": "string", "description": "KDPA 2019 SHA-256 pseudonymised patient token" },
-        "patientPseudonym": { "type": "string" },
-        "encounterDate": { "type": "string" },
+        "patientRef": { "type": "string", "description": "KDPA 2019 SHA-256 pseudonymised patient reference" },
         "procedureName": { "type": "string" },
-        "category": { "type": "string" },
+        "datePerformed": { "type": "string" },
+        "gapType": { "type": "string" },
         "estimatedKes": { "type": "number" },
-        "doctorName": { "type": "string" },
+        "insurer": { "type": "string" },
+        "claimRef": { "type": "string" },
+        "submissionDate": { "type": "string" },
+        "claimStatus": { "type": "string", "enum": ["unsubmitted", "submitted", "approved", "rejected", "resubmitted"] },
+        "daysOutstanding": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "collected", "dismissed", "escalated"] },
+        "attribution": { "type": "string", "enum": ["kazira_flagged", "manually_identified"] },
+        "resolvedAt": { "type": "string" },
+        "resolutionReason": { "type": "string", "enum": ["already_invoiced", "patient_refused", "write_off", "data_error", "duplicate"] },
+        "resolutionNote": { "type": "string" },
+        "amountCollectedKes": { "type": "number" },
+        "invoiceRef": { "type": "string" },
+        "escalatedTo": { "type": "string" },
         "department": { "type": "string" },
-        "status": { "type": "string", "enum": ["unbilled", "invoiced", "disputed", "collected"] },
-        "paymentMethod": { "type": "string" },
-        "facilityCode": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "doctorName": { "type": "string" },
+        "icd10Code": { "type": "string" },
+        "notes": { "type": "string" },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
       },
-      "required": ["id", "patientId", "procedureName", "estimatedKes", "status", "facilityCode"]
+      "required": ["id", "patientRef", "procedureName", "datePerformed", "gapType", "estimatedKes", "daysOutstanding", "status", "attribution"]
     },
     "ShaClaim": {
       "title": "ShaClaim",
@@ -67,29 +116,113 @@
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "claimNumber": { "type": "string" },
-        "patientId": { "type": "string" },
-        "encounterDate": { "type": "string" },
-        "procedureCode": { "type": "string" },
-        "procedureDescription": { "type": "string" },
-        "amountClaimedKes": { "type": "number" },
-        "amountApprovedKes": { "type": "number" },
-        "status": { "type": "string", "enum": ["pending_review", "approved", "rejected", "reconciled"] },
-        "facilityCode": { "type": "string" },
-        "rejectionReason": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "memberId": { "type": "string" },
+        "diagnosis": { "type": "string" },
+        "icdCode": { "type": "string" },
+        "tariffCode": { "type": "string" },
+        "tariffName": { "type": "string" },
+        "originalAmount": { "type": "number" },
+        "cappedAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Ready", "Action Required", "Disputed"] },
+        "issueType": { "type": "string", "enum": ["tariff_cap", "missing_icd", "preauth_missing"] },
+        "issueDescription": { "type": "string" },
+        "recommendedFix": { "type": "string" },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
       },
-      "required": ["id", "claimNumber", "procedureCode", "amountClaimedKes", "status", "facilityCode"]
+      "required": ["id", "memberId", "diagnosis", "icdCode", "tariffCode", "tariffName", "originalAmount", "cappedAmount", "status"]
+    },
+    "RecoveryLogEntry": {
+      "title": "RecoveryLogEntry",
+      "description": "Immutable-style revenue recovery attribution entry linked to a DebtItem",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "debtItemId": { "type": "string" },
+        "patientRef": { "type": "string" },
+        "procedureName": { "type": "string" },
+        "detectedKes": { "type": "number" },
+        "actionedKes": { "type": "number" },
+        "collectedKes": { "type": "number" },
+        "attribution": { "type": "string", "enum": ["kazira_flagged", "manually_identified"] },
+        "date": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "collected", "dismissed", "escalated"] },
+        "invoiceRef": { "type": "string" },
+        "resolutionNote": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["id", "debtItemId", "patientRef", "procedureName", "detectedKes", "actionedKes", "collectedKes", "attribution", "date", "status"]
+    },
+    "BaselineConfig": {
+      "title": "BaselineConfig",
+      "description": "Facility leakage baseline benchmark settings",
+      "type": "object",
+      "properties": {
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "baselineWeeks": { "type": "number" },
+        "preKaziraLeakageRateKes": { "type": "number" },
+        "hospitalName": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string" }
+      },
+      "required": ["startDate", "endDate", "baselineWeeks", "preKaziraLeakageRateKes"]
+    },
+    "ReportOutput": {
+      "title": "ReportOutput",
+      "description": "Audited narrative report summary generated for a facility",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "narrative": { "type": "string" },
+        "audit": { "type": "string" },
+        "metrics": { "type": "object" },
+        "timestamp": { "type": "string" },
+        "createdBy": { "type": "string" }
+      },
+      "required": ["narrative", "timestamp"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Append-only operational audit record attributed to an actor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "type": "string", "enum": ["DHIS2", "FHIR", "SMS", "AI_REPORT", "AUTH", "TEAM", "LEDGER", "CLAIM", "CONFIG"] },
+        "status": { "type": "string", "enum": ["SUCCESS", "WARNING", "ERROR"] },
+        "summary": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "actorUserId": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "metadata": { "type": "object" }
+      },
+      "required": ["id", "type", "status", "summary", "timestamp"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": "UserProfile",
-      "description": "Practitioner profiles indexed by user UID"
+      "description": "Practitioner profiles indexed by Firebase Auth UID"
+    },
+    "/supervisors/{userId}": {
+      "schema": "SupervisorGrant",
+      "description": "Trusted read-only supervisory grants managed outside client SDK"
     },
     "/facilities/{facilityId}": {
       "schema": "Facility",
-      "description": "Hospital facility metadata and operational nodes"
+      "description": "Hospital facility metadata and tenant isolation root"
+    },
+    "/facilities/{facilityId}/members/{memberId}": {
+      "schema": "FacilityMember",
+      "description": "Facility team members and RBAC assignments"
     },
     "/facilities/{facilityId}/debts/{debtId}": {
       "schema": "DebtItem",
@@ -98,6 +231,22 @@
     "/facilities/{facilityId}/claims/{claimId}": {
       "schema": "ShaClaim",
       "description": "Tenant-partitioned Social Health Authority (SHA) claims"
+    },
+    "/facilities/{facilityId}/recoveryLog/{entryId}": {
+      "schema": "RecoveryLogEntry",
+      "description": "Tenant-partitioned revenue recovery log entries"
+    },
+    "/facilities/{facilityId}/config/{configId}": {
+      "schema": "BaselineConfig",
+      "description": "Tenant-partitioned baseline and operational config documents"
+    },
+    "/facilities/{facilityId}/reports/{reportId}": {
+      "schema": "ReportOutput",
+      "description": "Tenant-partitioned audited weekly reports"
+    },
+    "/facilities/{facilityId}/auditLogs/{logId}": {
+      "schema": "AuditLogEntry",
+      "description": "Tenant-partitioned append-only operational audit logs"
     }
   }
 }

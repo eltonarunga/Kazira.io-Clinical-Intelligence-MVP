@@ -2,14 +2,26 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global deny catch-all
+    // Default-deny catch-all
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // Helper functions
+    // Core helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {
@@ -17,7 +29,11 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.\\#]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.\\#]+$');
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
     function hasUserDoc() {
@@ -28,15 +44,27 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    // Regulatory and oversight roles with cross-facility audit mandates (MoH & County Health)
+    // Supervisory authority comes ONLY from /supervisors/{uid}, which clients cannot write.
     function isSupervisory() {
-      return isSignedIn() && hasUserDoc() && (getUserData().role in ['county_health', 'moh']);
+      return isEmailVerified() &&
+        exists(/databases/$(database)/documents/supervisors/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.role in ['county_health', 'moh'];
     }
 
-    // Tenant boundary: Member of this specific hospital facility
+    // Active member doc check inside /facilities/{facilityId}/members/{uid}
+    function hasActiveMemberDoc(facilityId) {
+      return exists(/databases/$(database)/documents/facilities/$(facilityId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/facilities/$(facilityId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function getMemberRole(facilityId) {
+      return get(/databases/$(database)/documents/facilities/$(facilityId)/members/$(request.auth.uid)).data.role;
+    }
+
     function isFacilityMember(facilityId) {
-      return isSignedIn() && (
+      return isEmailVerified() && (
         isSupervisory() ||
+        hasActiveMemberDoc(facilityId) ||
         (hasUserDoc() && (
           getUserData().facilityId == facilityId ||
           getUserData().facilityCode == facilityId
@@ -44,54 +72,262 @@ service cloud.firestore {
       );
     }
 
-    // Tenant boundary: Administrator of this specific hospital facility
     function isFacilityAdmin(facilityId) {
-      return isSignedIn() && (
+      return isEmailVerified() && (
         isSupervisory() ||
+        (hasActiveMemberDoc(facilityId) && getMemberRole(facilityId) == 'facility_admin') ||
         (hasUserDoc() &&
-         getUserData().role == 'facility_admin' &&
-         (getUserData().facilityId == facilityId || getUserData().facilityCode == facilityId)
-        )
+          getUserData().role == 'facility_admin' &&
+          (getUserData().facilityId == facilityId || getUserData().facilityCode == facilityId))
       );
+    }
+
+    function isFacilityEditor(facilityId) {
+      return isEmailVerified() && (
+        isFacilityAdmin(facilityId) ||
+        (hasActiveMemberDoc(facilityId) && getMemberRole(facilityId) in ['clinician', 'billing_officer'])
+      );
+    }
+
+    // Schema validators aligned with firebase-blueprint.json & utils/validation.ts
+    function isValidUserCreate(userId) {
+      let data = incoming();
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'facilityName', 'facilityCode']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'title', 'email', 'role', 'facilityName', 'facilityCode',
+          'facilityId', 'facilityType', 'avatarMonogram', 'avatarColor', 'isGuest',
+          'department', 'phone', 'permissions', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == userId &&
+        data.email == request.auth.token.email &&
+        // Block self-assignment of supervisory roles from client SDK
+        data.role in ['facility_admin', 'guest'] &&
+        isBoundedString(data.name, 1, 120) &&
+        isBoundedString(data.facilityName, 1, 200) &&
+        isBoundedString(data.facilityCode, 1, 80) &&
+        (!('facilityType' in data) || data.facilityType in ['private', 'public_faith']) &&
+        (!('permissions' in data) || (data.permissions is list && data.permissions.size() <= 20));
+    }
+
+    function isValidUserSelfUpdate() {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return changed.hasOnly([
+        'name', 'title', 'department', 'phone', 'avatarMonogram', 'avatarColor', 'updatedAt'
+      ]) &&
+      incoming().id == existing().id &&
+      incoming().role == existing().role &&
+      incoming().email == existing().email &&
+      incoming().facilityCode == existing().facilityCode &&
+      (!('name' in incoming()) || isBoundedString(incoming().name, 1, 120)) &&
+      (!('title' in incoming()) || isBoundedString(incoming().title, 1, 120)) &&
+      (!('department' in incoming()) || (incoming().department is string && incoming().department.size() <= 160)) &&
+      (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 24));
+    }
+
+    function isValidFacility(facilityId) {
+      let data = incoming();
+      return data.keys().hasAll(['id', 'facilityName', 'facilityCode', 'facilityType', 'adminUserId']) &&
+        data.keys().hasOnly([
+          'id', 'facilityName', 'facilityCode', 'facilityType', 'county',
+          'adminUserId', 'adminEmail', 'adminName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == facilityId &&
+        isBoundedString(data.facilityName, 1, 200) &&
+        isBoundedString(data.facilityCode, 1, 80) &&
+        data.facilityType in ['private', 'public_faith'] &&
+        isBoundedString(data.adminUserId, 1, 128);
+    }
+
+    function isValidFacilityMember(facilityId, memberId) {
+      let data = incoming();
+      return data.keys().hasAll(['id', 'facilityId', 'facilityCode', 'email', 'name', 'role', 'status', 'invitedBy']) &&
+        data.keys().hasOnly([
+          'id', 'facilityId', 'facilityCode', 'email', 'name', 'role', 'status',
+          'department', 'invitedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == memberId &&
+        data.facilityId == facilityId &&
+        isBoundedString(data.email, 3, 254) &&
+        isBoundedString(data.name, 1, 120) &&
+        data.role in ['facility_admin', 'clinician', 'billing_officer', 'auditor'] &&
+        data.status in ['active', 'invited', 'suspended'] &&
+        isBoundedString(data.invitedBy, 1, 128);
+    }
+
+    function isValidDebtItem(debtId) {
+      let data = incoming();
+      return data.keys().hasAll([
+        'id', 'patientRef', 'procedureName', 'datePerformed', 'gapType',
+        'estimatedKes', 'daysOutstanding', 'status', 'attribution'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'patientRef', 'procedureName', 'datePerformed', 'gapType', 'estimatedKes',
+        'insurer', 'claimRef', 'submissionDate', 'claimStatus', 'daysOutstanding', 'status',
+        'attribution', 'resolvedAt', 'resolutionReason', 'resolutionNote', 'amountCollectedKes',
+        'invoiceRef', 'escalatedTo', 'department', 'doctorName', 'icd10Code', 'notes',
+        'version', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+      ]) &&
+      data.id == debtId &&
+      isBoundedString(data.patientRef, 1, 120) &&
+      isBoundedString(data.procedureName, 1, 240) &&
+      isBoundedString(data.gapType, 1, 160) &&
+      data.estimatedKes is number && data.estimatedKes >= 0 && data.estimatedKes <= 500000000 &&
+      data.daysOutstanding is number && data.daysOutstanding >= 0 && data.daysOutstanding <= 3650 &&
+      data.status in ['pending', 'collected', 'dismissed', 'escalated'] &&
+      data.attribution in ['kazira_flagged', 'manually_identified'];
+    }
+
+    function isValidShaClaim(claimId) {
+      let data = incoming();
+      return data.keys().hasAll([
+        'id', 'memberId', 'diagnosis', 'icdCode', 'tariffCode',
+        'tariffName', 'originalAmount', 'cappedAmount', 'status'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'memberId', 'diagnosis', 'icdCode', 'tariffCode', 'tariffName',
+        'originalAmount', 'cappedAmount', 'status', 'issueType', 'issueDescription',
+        'recommendedFix', 'version', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+      ]) &&
+      data.id == claimId &&
+      isBoundedString(data.memberId, 1, 80) &&
+      isBoundedString(data.diagnosis, 1, 300) &&
+      data.originalAmount is number && data.originalAmount >= 0 && data.originalAmount <= 500000000 &&
+      data.cappedAmount is number && data.cappedAmount >= 0 && data.cappedAmount <= 500000000 &&
+      data.status in ['Ready', 'Action Required', 'Disputed'] &&
+      (!('issueType' in data) || data.issueType in ['tariff_cap', 'missing_icd', 'preauth_missing']);
+    }
+
+    function isValidRecoveryEntry(entryId) {
+      let data = incoming();
+      return data.keys().hasAll([
+        'id', 'debtItemId', 'patientRef', 'procedureName',
+        'detectedKes', 'actionedKes', 'collectedKes', 'attribution', 'date', 'status'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'debtItemId', 'patientRef', 'procedureName', 'detectedKes', 'actionedKes',
+        'collectedKes', 'attribution', 'date', 'status', 'invoiceRef', 'resolutionNote',
+        'createdAt', 'createdBy'
+      ]) &&
+      data.id == entryId &&
+      data.detectedKes is number && data.detectedKes >= 0 &&
+      data.actionedKes is number && data.actionedKes >= 0 &&
+      data.collectedKes is number && data.collectedKes >= 0 &&
+      data.status in ['pending', 'collected', 'dismissed', 'escalated'] &&
+      data.attribution in ['kazira_flagged', 'manually_identified'];
+    }
+
+    function isValidBaselineConfig() {
+      let data = incoming();
+      return data.keys().hasAll(['startDate', 'endDate', 'baselineWeeks', 'preKaziraLeakageRateKes']) &&
+        data.keys().hasOnly([
+          'startDate', 'endDate', 'baselineWeeks', 'preKaziraLeakageRateKes',
+          'hospitalName', 'updatedAt', 'updatedBy'
+        ]) &&
+        data.baselineWeeks is number && data.baselineWeeks >= 1 && data.baselineWeeks <= 104 &&
+        data.preKaziraLeakageRateKes is number && data.preKaziraLeakageRateKes >= 0;
+    }
+
+    function isValidAuditLog(logId) {
+      let data = incoming();
+      return data.keys().hasAll(['id', 'type', 'status', 'summary', 'timestamp']) &&
+        data.keys().hasOnly([
+          'id', 'type', 'status', 'summary', 'referenceId', 'actorUserId',
+          'actorRole', 'action', 'entityType', 'entityId', 'timestamp', 'metadata'
+        ]) &&
+        data.id == logId &&
+        data.type in ['DHIS2', 'FHIR', 'SMS', 'AI_REPORT', 'AUTH', 'TEAM', 'LEDGER', 'CLAIM', 'CONFIG'] &&
+        data.status in ['SUCCESS', 'WARNING', 'ERROR'] &&
+        isBoundedString(data.summary, 1, 1000);
+    }
+
+    // Trusted supervisory role grants (read own grant only; write disabled for client SDK)
+    match /supervisors/{userId} {
+      allow get: if isOwner(userId);
+      allow list, create, update, delete: if false;
     }
 
     // User Profiles
     match /users/{userId} {
-      allow get: if isSignedIn() && (isOwner(userId) || isSupervisory() || resource.data.email == request.auth.token.email);
-      allow list: if isSignedIn() && isSupervisory();
-      allow create: if isSignedIn() && (isOwner(userId) || request.resource.data.email == request.auth.token.email);
-      allow update: if isSignedIn() && (isOwner(userId) || resource.data.email == request.auth.token.email);
-      allow delete: if isOwner(userId);
+      allow get: if isEmailVerified() && (isOwner(userId) || isSupervisory());
+      allow list: if isSupervisory();
+      allow create: if isEmailVerified() && isOwner(userId) && isValidUserCreate(userId);
+      allow update: if isEmailVerified() && isOwner(userId) && isValidUserSelfUpdate();
+      allow delete: if isEmailVerified() && isOwner(userId);
     }
 
     // Registered Hospital Facilities (Multi-Tenant Isolated)
     match /facilities/{facilityId} {
-      allow read: if isFacilityMember(facilityId);
-      allow create: if isSignedIn() && (
-        isSupervisory() ||
-        (hasUserDoc() && getUserData().role == 'facility_admin')
-      );
-      allow update: if isFacilityAdmin(facilityId);
+      allow read: if isValidId(facilityId) && isFacilityMember(facilityId);
+      allow create: if isValidId(facilityId) && isEmailVerified() &&
+        isValidFacility(facilityId) &&
+        incoming().adminUserId == request.auth.uid;
+      allow update: if isValidId(facilityId) && isFacilityAdmin(facilityId) &&
+        isValidFacility(facilityId) &&
+        incoming().adminUserId == existing().adminUserId;
       allow delete: if isSupervisory();
 
-      // Tenant-Partitioned Unbilled Procedures & Debts (Strict Isolation)
+      // Multi-user team membership & RBAC directory
+      match /members/{memberId} {
+        allow read: if isValidId(memberId) && isFacilityMember(facilityId);
+        allow create, update: if isValidId(memberId) && isFacilityAdmin(facilityId) &&
+          isValidFacilityMember(facilityId, memberId);
+        allow delete: if isValidId(memberId) && isFacilityAdmin(facilityId);
+      }
+
+      // Unbilled Procedures & Debts
       match /debts/{debtId} {
-        allow read: if isFacilityMember(facilityId);
-        allow create, update: if isFacilityAdmin(facilityId);
+        allow read: if isValidId(debtId) && isFacilityMember(facilityId);
+        allow create: if isValidId(debtId) && isFacilityEditor(facilityId) && isValidDebtItem(debtId);
+        allow update: if isValidId(debtId) && isFacilityEditor(facilityId) && isValidDebtItem(debtId) &&
+          incoming().id == existing().id;
+        allow delete: if isValidId(debtId) && isFacilityAdmin(facilityId);
+      }
+
+      // Social Health Authority (SHA) Claims
+      match /claims/{claimId} {
+        allow read: if isValidId(claimId) && isFacilityMember(facilityId);
+        allow create: if isValidId(claimId) && isFacilityEditor(facilityId) && isValidShaClaim(claimId);
+        allow update: if isValidId(claimId) && isFacilityEditor(facilityId) && isValidShaClaim(claimId) &&
+          incoming().id == existing().id;
+        allow delete: if isValidId(claimId) && isFacilityAdmin(facilityId);
+      }
+
+      // Revenue Recovery Logbook
+      match /recoveryLog/{entryId} {
+        allow read: if isValidId(entryId) && isFacilityMember(facilityId);
+        allow create: if isValidId(entryId) && isFacilityEditor(facilityId) && isValidRecoveryEntry(entryId);
+        allow update: if isValidId(entryId) && isFacilityAdmin(facilityId) && isValidRecoveryEntry(entryId);
+        allow delete: if isSupervisory();
+      }
+
+      // Operational & Baseline Config
+      match /config/{configId} {
+        allow read: if isValidId(configId) && isFacilityMember(facilityId);
+        allow create, update: if isValidId(configId) && isFacilityAdmin(facilityId) && isValidBaselineConfig();
+        allow delete: if false;
+      }
+
+      // Audited Reports
+      match /reports/{reportId} {
+        allow read: if isValidId(reportId) && isFacilityMember(facilityId);
+        allow create: if isValidId(reportId) && isFacilityEditor(facilityId) &&
+          incoming().keys().hasAll(['narrative', 'timestamp']);
+        allow update: if false;
         allow delete: if isFacilityAdmin(facilityId);
       }
 
-      // Tenant-Partitioned Social Health Authority (SHA) Claims (Strict Isolation)
-      match /claims/{claimId} {
-        allow read: if isFacilityMember(facilityId);
-        allow create, update: if isFacilityAdmin(facilityId);
-        allow delete: if isFacilityAdmin(facilityId);
+      // Append-only operational audit logs
+      match /auditLogs/{logId} {
+        allow read: if isValidId(logId) && isFacilityMember(facilityId);
+        allow create: if isValidId(logId) && isFacilityEditor(facilityId) && isValidAuditLog(logId);
+        allow update, delete: if false;
       }
     }
 
-    // Connection testing doc
+    // Connection testing doc (read-only ping)
     match /test/connection {
-      allow read, write: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list, write: if false;
     }
   }
 }

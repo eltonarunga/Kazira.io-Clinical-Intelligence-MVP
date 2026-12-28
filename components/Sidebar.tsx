@@ -261,8 +261,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          {/* Optional Profile Switcher (Compact Dropdown) */}
-          {profiles.length > 1 && onSwitchProfile && (
+          {/* Optional Profile Switcher (Guest sandbox or supervisory roles only) */}
+          {(activeProfile.isGuest || activeProfile.role === 'moh' || activeProfile.role === 'county_health') && profiles.length > 1 && onSwitchProfile && (
             <div className="pt-1 border-t border-gray-200/50 dark:border-zinc-800">
               <button
                 type="button"

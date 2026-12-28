@@ -1,6 +1,12 @@
 # Kazira Clinical Intelligence - Task Tracker
 
 ## High Priority
+- [x] **Multi-User Architecture, Backend Hardening & Database Security (v2.14.0):**
+  - Created `utils/validation.ts` (canonical `normalizeFacilityId`, strict validators for debts, claims, recovery logs, baseline config, profile edits, team members, and pagination) and updated `types.ts` with `FacilityMember` RBAC and concurrency/audit fields.
+  - Upgraded `server/security.ts` (base64url JSON v2 HMAC tokens, prototype-pollution stripping, `X-Request-Id`), `server/firebaseAdmin.ts` (removed cross-tenant default fallback, added `/supervisors/{uid}` lookup and timeouts), and `server/store.ts` (`Map`-based stores, atomic writes, conflict-safe facility registration, fixed multi-user overwrite bug, team RBAC with last-admin protection, optimistic concurrency, deduplication, pagination, actor-attributed audit logs).
+  - Hardened `firestore.rules` and aligned `firebase-blueprint.json` with live schemas, trusted `/supervisors` grants, `email_verified` checks, strict schema/field validation, immutable IDs, and multi-user RBAC.
+  - Added `GET/PUT /api/auth/profile` and `/api/facility/members` CRUD endpoints, JSON `/api/*` 404, global error handler, server timeouts, graceful shutdown, `ProfileView` team management UI (removed guest bypass), and `tests/multiUserBackend.test.ts`.
+  - Synced `package-lock.json` and added `"typecheck": "tsc --noEmit --noUnusedLocals"` for CI parity. (Completed)
 - [x] **Security Hardening, Lockfile Sync & Docs Alignment (v2.13.1):**
   - Expanded `.gitignore` to exclude the full `data/` runtime directory and `.env*` (preserving `!.env.example`); confirmed `data/.session_secret` is deleted and never written to disk.
   - Synchronized `package-lock.json` with `package.json` so `npm ci` runs cleanly, and audited production dependencies.

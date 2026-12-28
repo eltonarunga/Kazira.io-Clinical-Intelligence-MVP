@@ -12,7 +12,7 @@ export const TermsOfService: React.FC = () => (
         <div className="flex items-center gap-2">
           <h2 className="text-xl font-bold font-headline-sm text-on-surface">Terms of Service</h2>
           <span className="px-2 py-0.5 text-[10px] font-bold bg-primary/10 text-primary rounded border border-primary/20">
-            Healthcare Standard v2.6
+            Healthcare Standard v2.14
           </span>
         </div>
         <p className="text-xs text-on-surface-variant mt-1">

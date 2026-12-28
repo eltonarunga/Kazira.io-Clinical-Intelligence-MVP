@@ -1,7 +1,7 @@
 {
   "name": "kazira-io-mvp",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.14.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -9,6 +9,7 @@
     "start": "node dist/server.cjs",
     "test": "tsx --test tests/**/*.test.ts",
     "lint": "tsc --noEmit",
+    "typecheck": "tsc --noEmit --noUnusedLocals",
     "preview": "vite preview",
     "security-scan": "npm audit"
   },

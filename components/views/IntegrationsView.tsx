@@ -11,22 +11,60 @@ import {
   UploadCloud
 } from 'lucide-react';
 
+import { apiService } from '../../services/apiService';
+import { UserProfile } from '../../types';
+
 interface IntegrationsViewProps {
   onShowToast: (title: string, msg: string, type?: 'success' | 'warn' | 'info' | 'sms' | 'audit') => void;
   onOpenCsvIngestion?: () => void;
+  activeProfile?: UserProfile;
 }
 
-export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ onShowToast, onOpenCsvIngestion }) => {
+export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ onShowToast, onOpenCsvIngestion, activeProfile }) => {
   const [testingService, setTestingService] = useState<string | null>(null);
 
-  const handleTestIntegration = (name: string, endpoint: string) => {
-    setTestingService(name);
-    onShowToast(`Ping Initiated`, `Testing TLS 1.3 handshake to ${name} (${endpoint})...`, 'info');
+  const facilityLabel = activeProfile
+    ? `${activeProfile.facilityName} (${activeProfile.facilityCode})`
+    : 'your active facility';
 
-    setTimeout(() => {
+  const handleTestIntegration = async (name: string, _endpoint: string) => {
+    setTestingService(name);
+    onShowToast('Checking Gateway', `Querying backend connector status for ${name}...`, 'info');
+
+    try {
+      const start = performance.now();
+      const status = await apiService.getSystemStatus(
+        Boolean(activeProfile?.isGuest),
+        activeProfile?.facilityCode
+      );
+      const elapsed = Math.round(performance.now() - start);
+      if (!status) {
+        onShowToast('Backend Unreachable', `Could not reach backend status endpoint to verify ${name}.`, 'warn');
+        return;
+      }
+      const modeLabel = (key: 'dhis2Mode' | 'fhirMode' | 'smsMode') =>
+        status.integrations[key] === 'live' ? 'live' : 'sandbox';
+
+      if (name === 'All Ecosystem Gateways') {
+        onShowToast(
+          'Gateway Status Checked',
+          `Backend responded in ${elapsed}ms. DHIS2: ${modeLabel('dhis2Mode')}, FHIR: ${modeLabel('fhirMode')}, SMS: ${modeLabel('smsMode')}.`,
+          'success'
+        );
+      } else {
+        onShowToast(
+          'Gateway Status Checked',
+          `${name} checked via backend in ${elapsed}ms (${modeLabel(
+            name.includes('DHIS2') ? 'dhis2Mode' : name.includes('FHIR') ? 'fhirMode' : 'smsMode'
+          )} mode).`,
+          'success'
+        );
+      }
+    } catch {
+      onShowToast('Check Failed', `Unable to verify ${name} status right now.`, 'warn');
+    } finally {
       setTestingService(null);
-      onShowToast(`Connection Nominal`, `${name} responded in 42ms with HTTP 200 OK. Gateway verified.`, 'success');
-    }, 1100);
+    }
   };
 
   return (
@@ -46,10 +84,11 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ onShowToast,
 
           <button
             onClick={() => handleTestIntegration('All Ecosystem Gateways', 'Cluster')}
-            className="px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary rounded font-body-sm text-body-sm font-semibold transition-colors flex items-center gap-2 cursor-pointer"
+            disabled={testingService === 'All Ecosystem Gateways'}
+            className="px-space-md py-2 bg-primary hover:bg-primary-container text-on-primary rounded font-body-sm text-body-sm font-semibold transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw size={16} />
-            <span>Ping All Gateways</span>
+            <RefreshCw size={16} className={testingService === 'All Ecosystem Gateways' ? 'animate-spin' : ''} />
+            <span>Check Gateway Status</span>
           </button>
         </div>
 
@@ -58,7 +97,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({ onShowToast,
             FHIR &amp; MoH DHIS2 National Ecosystem Connectors
           </h1>
           <p className="font-body-md text-xs sm:text-sm text-on-surface-variant leading-relaxed">
-            Zero-friction integrations connecting Nairobi West Memorial (MFL #14920) with KenyaEMR, the Social Health Authority, MoH DHIS2, Safaricom Daraja, and Africa's Talking.
+            Interoperability connectors for {facilityLabel}, supporting KenyaEMR, the Social Health Authority, MoH DHIS2, Safaricom Daraja, and Africa's Talking.
           </p>
         </div>
       </section>

@@ -120,11 +120,16 @@ export const SignInView: React.FC<SignInViewProps> = ({
             email: user.email,
             name: user.displayName || match.name
           };
-          await saveUserProfile(profile);
-          await apiService.loginWithFirebaseIdToken(idToken, profile).catch(() => {});
-          onSignIn(profile);
+          const loginRes = await apiService.loginWithFirebaseIdToken(idToken, profile);
+          if (!loginRes.success) {
+            setError(loginRes.error || 'Could not establish a verified server session.');
+            return;
+          }
+          const verifiedProfile = loginRes.profile || profile;
+          await saveUserProfile(verifiedProfile).catch(() => {});
+          onSignIn(verifiedProfile);
           if (onShowToast) {
-            onShowToast('Google Authentication', `Welcome, ${profile.name}. Facility cloud database synced.`, 'success');
+            onShowToast('Google Authentication', `Welcome, ${verifiedProfile.name}. Facility cloud database synced.`, 'success');
           }
           return;
         }
@@ -132,8 +137,12 @@ export const SignInView: React.FC<SignInViewProps> = ({
 
       if (profile) {
         // Authenticate with server backend using verified Firebase ID Token
-        await apiService.loginWithFirebaseIdToken(idToken, profile).catch(() => {});
-        onSignIn(profile);
+        const loginRes = await apiService.loginWithFirebaseIdToken(idToken, profile);
+        if (!loginRes.success) {
+          setError(loginRes.error || 'Could not verify your session with the server. Please try again.');
+          return;
+        }
+        onSignIn(loginRes.profile || profile);
         if (onShowToast) {
           onShowToast('Welcome Back', `Authenticated as ${profile.name} (${profile.facilityName}).`, 'success');
         }
@@ -171,6 +180,7 @@ export const SignInView: React.FC<SignInViewProps> = ({
       return;
     }
 
+    setError(null);
     setIsSubmittingSetup(true);
     try {
       const mflDigits = cleanMfl.replace(/[^0-9]/g, '');
@@ -197,28 +207,34 @@ export const SignInView: React.FC<SignInViewProps> = ({
           'Unbilled Gap Debt Resolution',
           'SHA Claim Verification & Submission',
           'Deterministic AI Dual-Loop Execution',
-          'Firestore Cloud Database Synchronization'
+          'Team Access & Role Management'
         ]
       };
 
-      // Persist to Cloud Firestore database
-      await saveUserProfile(newProfile);
-
-      // Register with backend server using verified token
+      // Register atomically with backend server FIRST to guard against duplicate MFL claims (409)
       const idToken = await googleUserTemp.getIdToken();
-      await apiService.registerFacility(newProfile, undefined, idToken).catch(() => {});
+      const regResult = await apiService.registerFacility(newProfile, undefined, idToken);
+      if (!regResult.success) {
+        setError(regResult.error || 'Could not register facility. Please verify your MFL code and try again.');
+        return;
+      }
+
+      const finalProfile = regResult.profile || newProfile;
+
+      // Persist verified profile to Cloud Firestore database
+      await saveUserProfile(finalProfile).catch(() => {});
 
       if (onSignUp) {
-        onSignUp(newProfile);
+        onSignUp(finalProfile);
       } else {
-        onSignIn(newProfile);
+        onSignIn(finalProfile);
       }
 
       setShowGoogleModal(false);
       if (onShowToast) {
         onShowToast(
           'Facility Onboarded',
-          `Welcome to Kazira, ${newProfile.name.split(' ')[0]}! ${newProfile.facilityName} is initialized and connected to the cloud database.`,
+          `Welcome to Kazira, ${finalProfile.name.split(' ')[0]}! ${finalProfile.facilityName} is initialized and connected to the cloud database.`,
           'success'
         );
       }

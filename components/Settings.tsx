@@ -3,15 +3,17 @@ import { Save, CheckCircle2, ShieldCheck, Building2, Server, Cpu, Sun, Moon, Pal
 import Button from './Button';
 import { safeStorage } from '../utils/storage';
 import { getInitialTheme, applyTheme, Theme } from '../utils/theme';
+import { UserProfile } from '../types';
 
 interface SettingsProps {
   onClose: () => void;
   onThemeChanged?: (theme: Theme) => void;
+  activeProfile?: UserProfile;
 }
 
-const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
-  const [facilityName, setFacilityName] = useState('Nairobi West Medical Centre');
-  const [mflCode, setMflCode] = useState('MFL-28341');
+const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged, activeProfile }) => {
+  const [facilityName, setFacilityName] = useState(activeProfile?.facilityName || '');
+  const [mflCode, setMflCode] = useState(activeProfile?.facilityCode || '');
   const [county, setCounty] = useState('Nairobi');
   const [dhis2SyncEnabled, setDhis2SyncEnabled] = useState(true);
   const [fhirLiveSync, setFhirLiveSync] = useState(true);
@@ -23,14 +25,20 @@ const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
     safeStorage.removeItem('kazira_api_key');
 
     const savedFacility = safeStorage.getItem('kazira_facility_name');
-    if (savedFacility) setFacilityName(savedFacility);
+    setFacilityName(activeProfile?.facilityName || savedFacility || '');
 
     const savedMfl = safeStorage.getItem('kazira_mfl_code');
-    if (savedMfl) setMflCode(savedMfl);
+    setMflCode(activeProfile?.facilityCode || savedMfl || '');
 
     const savedCounty = safeStorage.getItem('kazira_county');
     if (savedCounty) setCounty(savedCounty);
-  }, []);
+
+    const savedDhis2 = safeStorage.getItem('kazira_dhis2_sync_enabled');
+    if (savedDhis2 !== null) setDhis2SyncEnabled(savedDhis2 === 'true');
+
+    const savedFhir = safeStorage.getItem('kazira_fhir_live_sync');
+    if (savedFhir !== null) setFhirLiveSync(savedFhir === 'true');
+  }, [activeProfile?.facilityName, activeProfile?.facilityCode]);
 
   const handleSelectTheme = (newTheme: Theme) => {
     setTheme(newTheme);
@@ -42,6 +50,8 @@ const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
     safeStorage.setItem('kazira_facility_name', facilityName.trim());
     safeStorage.setItem('kazira_mfl_code', mflCode.trim());
     safeStorage.setItem('kazira_county', county.trim());
+    safeStorage.setItem('kazira_dhis2_sync_enabled', String(dhis2SyncEnabled));
+    safeStorage.setItem('kazira_fhir_live_sync', String(fhirLiveSync));
     applyTheme(theme);
     setIsSaved(true);
     setTimeout(() => {
@@ -59,13 +69,13 @@ const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
         </div>
         <div className="text-sm">
           <div className="flex items-center gap-2 mb-1">
-            <span className="font-semibold text-on-surface">Gemini 3.8 Clinical Engine</span>
+            <span className="font-semibold text-on-surface">Gemini Clinical Engine</span>
             <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
-              Active &amp; Server-Side
+              Server-Side Proxy
             </span>
           </div>
           <p className="text-on-surface-subtle text-xs leading-relaxed">
-            All AI inferences are proxied securely through the application backend. API credentials are encrypted and managed in platform <strong className="text-on-surface">Settings &gt; Secrets</strong>.
+            AI inferences are proxied through the application backend. API credentials remain server-side and are never stored in the browser.
           </p>
         </div>
       </div>
@@ -87,7 +97,8 @@ const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
               id="facilityName"
               value={facilityName}
               onChange={(e) => setFacilityName(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-border rounded bg-surface text-on-surface focus:outline-none focus:border-accent"
+              disabled={Boolean(activeProfile && !activeProfile.isGuest)}
+              className="w-full px-3 py-2 text-sm border border-border rounded bg-surface text-on-surface focus:outline-none focus:border-accent disabled:opacity-60"
             />
           </div>
 
@@ -100,7 +111,8 @@ const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
               id="mflCode"
               value={mflCode}
               onChange={(e) => setMflCode(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-border rounded bg-surface text-on-surface focus:outline-none focus:border-accent"
+              disabled={Boolean(activeProfile && !activeProfile.isGuest)}
+              className="w-full px-3 py-2 text-sm border border-border rounded bg-surface text-on-surface focus:outline-none focus:border-accent disabled:opacity-60"
             />
           </div>
 
@@ -117,6 +129,11 @@ const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
             />
           </div>
         </div>
+        {activeProfile && !activeProfile.isGuest && (
+          <p className="text-[11px] text-on-surface-subtle">
+            Facility identity and MFL code are locked to your verified tenant assignment.
+          </p>
+        )}
       </div>
 
       {/* Appearance & Color Mode */}
@@ -181,8 +198,8 @@ const Settings: React.FC<SettingsProps> = ({ onClose, onThemeChanged }) => {
         <div className="bg-surface-elevated p-3.5 rounded border border-border text-xs space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-on-surface-subtle">DPIA Regulatory Status:</span>
-            <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-              KDPA/REG/2026/8942 (Certified)
+            <span className="font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+              DPIA In Progress
             </span>
           </div>
           <div className="flex items-center justify-between">

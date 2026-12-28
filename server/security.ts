@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { sanitizeInput } from '../utils/sanitize';
+import { normalizeFacilityId } from '../utils/validation';
 import { serverEnv, getAllowedCspConnectOrigins } from './env';
 
 // =========================================================================
@@ -104,8 +105,22 @@ export function applySecurityHeaders(req: Request, res: Response, next: NextFunc
 }
 
 // =========================================================================
-// 3. INPUT SANITIZATION (Anti-XSS & Payload Stripping)
+// 3. REQUEST CORRELATION & INPUT SANITIZATION (Anti-XSS / Anti-Pollution)
 // =========================================================================
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SAFE_REQ_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+
+export function attachRequestId(req: Request, res: Response, next: NextFunction): void {
+  const incoming = req.headers['x-request-id'];
+  const requestId =
+    typeof incoming === 'string' && SAFE_REQ_ID_RE.test(incoming.trim())
+      ? incoming.trim()
+      : crypto.randomUUID();
+  (req as any).requestId = requestId;
+  res.setHeader('X-Request-Id', requestId);
+  next();
+}
+
 export function sanitizePayload<T>(input: T): T {
   if (typeof input === 'string') {
     return sanitizeInput(input) as unknown as T;
@@ -116,6 +131,7 @@ export function sanitizePayload<T>(input: T): T {
   if (input !== null && typeof input === 'object') {
     const sanitizedObj: Record<string, any> = {};
     for (const [key, value] of Object.entries(input)) {
+      if (FORBIDDEN_KEYS.has(key)) continue;
       sanitizedObj[key] = sanitizePayload(value);
     }
     return sanitizedObj as T;
@@ -124,17 +140,40 @@ export function sanitizePayload<T>(input: T): T {
 }
 
 // =========================================================================
-// 4. SESSION TOKEN CRYPTOGRAPHY (HMAC SHA-256 via serverEnv)
+// 4. SESSION TOKEN CRYPTOGRAPHY (HMAC SHA-256 v2 JSON Payload via serverEnv)
 // =========================================================================
 const AUTH_SECRET = serverEnv.session.secret;
 const SESSION_TTL_MS = serverEnv.session.ttlMs;
 
+interface SessionTokenPayloadV2 {
+  ver: 2;
+  jti: string;
+  sub: string;
+  role: string;
+  facilityCode?: string;
+  facilityId?: string;
+  iat: number;
+  exp: number;
+}
+
 export function generateSessionToken(userId: string, role: string, facilityCode?: string): string {
-  const timestamp = Date.now();
-  const safeFacility = (facilityCode || '').replace(/:/g, '_');
-  const raw = `${userId}:${role}:${safeFacility}:${timestamp}:${crypto.randomBytes(16).toString('hex')}`;
-  const signature = crypto.createHmac('sha256', AUTH_SECRET).update(raw).digest('hex');
-  return Buffer.from(`${raw}:${signature}`).toString('base64');
+  const now = Date.now();
+  const payload: SessionTokenPayloadV2 = {
+    ver: 2,
+    jti: crypto.randomBytes(12).toString('hex'),
+    sub: userId,
+    role,
+    facilityCode: facilityCode || undefined,
+    facilityId: facilityCode ? normalizeFacilityId(facilityCode) : undefined,
+    iat: now,
+    exp: now + SESSION_TTL_MS,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+  const signature = crypto
+    .createHmac('sha256', AUTH_SECRET)
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${signature}`;
 }
 
 export function verifySessionToken(token: string): {
@@ -142,36 +181,61 @@ export function verifySessionToken(token: string): {
   userId?: string;
   role?: string;
   facilityCode?: string;
+  facilityId?: string;
+  jti?: string;
   expired?: boolean;
 } {
   try {
-    const decoded = Buffer.from(token, 'base64').toString('utf-8');
-    const parts = decoded.split(':');
-
-    // Support 6-part token (with facility) and legacy 5-part token (without facility)
-    if (parts.length !== 5 && parts.length !== 6) {
+    if (!token || typeof token !== 'string') {
+      return { valid: false };
+    }
+    const dotParts = token.split('.');
+    if (dotParts.length !== 2) {
+      return { valid: false };
+    }
+    const [encodedPayload, signature] = dotParts;
+    if (!encodedPayload || !signature) {
       return { valid: false };
     }
 
-    const signature = parts[parts.length - 1];
-    const raw = parts.slice(0, -1).join(':');
-    const expectedSig = crypto.createHmac('sha256', AUTH_SECRET).update(raw).digest('hex');
+    const expectedSig = crypto
+      .createHmac('sha256', AUTH_SECRET)
+      .update(encodedPayload)
+      .digest('base64url');
 
-    const sigBuf = Buffer.from(signature);
-    const expBuf = Buffer.from(expectedSig);
-    if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
-      const [userId, role] = parts;
-      const facilityCode = parts.length === 6 ? parts[2] || undefined : undefined;
-      const timestamp = parseInt(parts[parts.length - 3], 10);
-      if (Date.now() - timestamp > SESSION_TTL_MS) {
-        return { valid: false, expired: true };
-      }
-      return { valid: true, userId, role, facilityCode };
+    const sigBuf = Buffer.from(signature, 'utf-8');
+    const expBuf = Buffer.from(expectedSig, 'utf-8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return { valid: false };
     }
+
+    const parsed = JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf-8')) as Partial<SessionTokenPayloadV2>;
+    if (
+      parsed.ver !== 2 ||
+      typeof parsed.sub !== 'string' ||
+      !parsed.sub ||
+      typeof parsed.role !== 'string' ||
+      !parsed.role ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return { valid: false };
+    }
+
+    if (Date.now() > parsed.exp) {
+      return { valid: false, expired: true };
+    }
+
+    return {
+      valid: true,
+      userId: parsed.sub,
+      role: parsed.role,
+      facilityCode: parsed.facilityCode || undefined,
+      facilityId: parsed.facilityId || (parsed.facilityCode ? normalizeFacilityId(parsed.facilityCode) : undefined),
+      jti: parsed.jti,
+    };
   } catch {
-    // Malformed token
+    return { valid: false };
   }
-  return { valid: false };
 }
 
 // =========================================================================
@@ -180,8 +244,10 @@ export function verifySessionToken(token: string): {
 export interface AuthenticatedUser {
   userId: string;
   role: string;
-  facilityCode?: string;
+  facilityCode: string;
+  facilityId: string;
   isGuest: boolean;
+  jti?: string;
 }
 
 export function requireAuth(options: { allowGuest?: boolean; requireRoles?: string[] } = { allowGuest: true }) {
@@ -246,7 +312,7 @@ export function requireAuth(options: { allowGuest?: boolean; requireRoles?: stri
       tenantFacility = 'MFL #DEMO-01';
     } else if (verification.role === 'county_health' || verification.role === 'moh') {
       const requestedFacility = (req.query.targetFacility as string) || (req.headers['x-target-facility'] as string);
-      if (requestedFacility && /^[a-zA-Z0-9_\-\s#]+$/.test(requestedFacility)) {
+      if (requestedFacility && /^[a-zA-Z0-9_\-\s#]{1,80}$/.test(requestedFacility)) {
         tenantFacility = requestedFacility.trim();
       } else {
         tenantFacility = verification.facilityCode || 'MOH-OVERSIGHT';
@@ -259,8 +325,10 @@ export function requireAuth(options: { allowGuest?: boolean; requireRoles?: stri
       userId: verification.userId,
       role: verification.role,
       facilityCode: tenantFacility,
-      isGuest: isGuestToken
-    };
+      facilityId: normalizeFacilityId(tenantFacility),
+      isGuest: isGuestToken,
+      jti: verification.jti,
+    } satisfies AuthenticatedUser;
 
     next();
   };

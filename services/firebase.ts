@@ -13,7 +13,8 @@ import {
   setDoc, 
   getDocFromServer
 } from 'firebase/firestore';
-import { UserProfile, DebtItem } from '../types';
+import { UserProfile, DebtItem, ShaClaim, RecoveryLogEntry, BaselineConfig } from '../types';
+import { normalizeFacilityId } from '../utils/validation';
 import firebaseConfig from '../firebase-applet-config.json';
 
 // Initialize Firebase App
@@ -151,16 +152,19 @@ export async function fetchUserProfile(userId: string): Promise<UserProfile | nu
 }
 
 /**
- * Persist or update a UserProfile in Firestore
+ * Persist or create a UserProfile in Firestore (strictly aligned with firestore.rules)
  */
 export async function saveUserProfile(profile: UserProfile): Promise<void> {
   const path = `users/${profile.id}`;
-  const cleanFac = profile.facilityCode ? profile.facilityCode.replace(/[^a-zA-Z0-9_-]/g, '_') : '';
+  const cleanFac = normalizeFacilityId(profile.facilityCode);
+  const now = new Date().toISOString();
   try {
     await setDoc(doc(db, 'users', profile.id), {
       ...profile,
       facilityId: cleanFac,
-      updatedAt: new Date().toISOString()
+      role: profile.role === 'guest' ? 'guest' : 'facility_admin',
+      createdAt: profile.createdAt || now,
+      updatedAt: now
     }, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -168,13 +172,76 @@ export async function saveUserProfile(profile: UserProfile): Promise<void> {
 }
 
 /**
+ * Update only user-editable fields on an existing UserProfile document (satisfies affectedKeys allowlist)
+ */
+export async function updateUserSelfProfileInFirestore(
+  userId: string,
+  patch: { name?: string; title?: string; department?: string; phone?: string; avatarMonogram?: string }
+): Promise<void> {
+  const path = `users/${userId}`;
+  try {
+    const allowedPayload: Record<string, string> = {
+      updatedAt: new Date().toISOString(),
+    };
+    if (patch.name !== undefined) allowedPayload.name = patch.name;
+    if (patch.title !== undefined) allowedPayload.title = patch.title;
+    if (patch.department !== undefined) allowedPayload.department = patch.department;
+    if (patch.phone !== undefined) allowedPayload.phone = patch.phone;
+    if (patch.avatarMonogram !== undefined) allowedPayload.avatarMonogram = patch.avatarMonogram;
+
+    await setDoc(doc(db, 'users', userId), allowedPayload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+/**
  * Save debt item to facility tenant partition in Firestore
  */
 export async function saveDebtToFirestore(facilityCode: string, debt: DebtItem): Promise<void> {
-  const cleanFac = facilityCode.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanFac = normalizeFacilityId(facilityCode);
   const path = `facilities/${cleanFac}/debts/${debt.id}`;
   try {
-    await setDoc(doc(db, 'facilities', cleanFac, 'debts', debt.id), debt, { merge: true });
+    await setDoc(doc(db, 'facilities', cleanFac, 'debts', debt.id), {
+      ...debt,
+      updatedAt: debt.updatedAt || new Date().toISOString()
+    }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveClaimToFirestore(facilityCode: string, claim: ShaClaim): Promise<void> {
+  const cleanFac = normalizeFacilityId(facilityCode);
+  const path = `facilities/${cleanFac}/claims/${claim.id}`;
+  try {
+    await setDoc(doc(db, 'facilities', cleanFac, 'claims', claim.id), {
+      ...claim,
+      updatedAt: claim.updatedAt || new Date().toISOString()
+    }, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveRecoveryLogToFirestore(facilityCode: string, entry: RecoveryLogEntry): Promise<void> {
+  const cleanFac = normalizeFacilityId(facilityCode);
+  const path = `facilities/${cleanFac}/recoveryLog/${entry.id}`;
+  try {
+    await setDoc(doc(db, 'facilities', cleanFac, 'recoveryLog', entry.id), entry, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveBaselineConfigToFirestore(facilityCode: string, config: BaselineConfig): Promise<void> {
+  const cleanFac = normalizeFacilityId(facilityCode);
+  const path = `facilities/${cleanFac}/config/baseline`;
+  try {
+    await setDoc(doc(db, 'facilities', cleanFac, 'config', 'baseline'), {
+      ...config,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

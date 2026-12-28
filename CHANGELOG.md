@@ -4,6 +4,59 @@ All notable changes to the Kazira.io project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.14.2] - 2026-12-28
+
+### Ledger Safety, Real SMS Dispatch, Demo-Data Isolation & API Integration Tests
+- **Unbilled Gap Ledger (`components/views/UnbilledGapLedgerView.tsx`, `App.tsx`):**
+  - Added exact `debtId` tracking on `LedgerItem` so resolving records never matches another procedure sharing the same patient token.
+  - Replaced collision-prone 4-digit timestamp suffixes with unique `DEBT-<base36>-<rand>` IDs, typed `LedgerDepartment` strictly, and attributed newly logged gaps to the active practitioner.
+  - Wired `handleSendSms` to `apiService.dispatchSMS(...)` with honest sandbox/failure feedback instead of local-only toast simulation.
+- **Zero-Mock Isolation & Neutral Fallbacks (`components/views/AiAuditView.tsx`, `components/AppHeader.tsx`, `components/TermsOfService.tsx`):**
+  - Gated `AiAuditView` metric cards by `showDemoData` so real authenticated users never see sample hospital KES amounts before running an audit.
+  - Replaced hardcoded demo hospital/user fallbacks in `AppHeader` and `AiAuditView` raw JSON output, and updated `TermsOfService` standard label to `v2.14`.
+- **Configurable Store Path & Live HTTP Integration Tests (`server/store.ts`, `tests/apiIntegration.test.ts`):**
+  - Added optional `KAZIRA_DATA_DIR` override for persistent container mounts and isolated test execution.
+  - Added `tests/apiIntegration.test.ts` exercising the live Express stack end-to-end (security headers, `X-Request-Id`, JSON `404`, `401`/`403` role/anon gating, guest v2 token scoping, pagination, validation, batch caps, and `409 VERSION_CONFLICT`), bringing the suite to 46 tests.
+
+## [2.14.1] - 2026-12-28
+
+### Session Expiry, Error Propagation, Tenant Polish & Rules Test Suite
+- **API & AI Error Handling (`services/apiService.ts`, `services/geminiService.ts`, `App.tsx`):**
+  - Added `onUnauthorized` session-expiry hook so expired `401` tokens redirect authenticated non-guest users cleanly to sign-in.
+  - Propagated `4xx` `ApiError` responses on recovery log, baseline config, report, debt, and claim mutations; encoded `id` in `deleteDebtItem`.
+  - Removed unused client-supplied reviewer fields from `signOffHealthcareSkill` and surfaced real sign-off/audit errors instead of silent success messages.
+- **Multi-Tenant UI Accuracy (`components/Settings.tsx`, `components/views/IntegrationsView.tsx`, `components/views/AiAuditView.tsx`, `components/Sidebar.tsx`, `components/DataManagement.tsx`, `components/AppFooter.tsx`, `public/manifest.json`):**
+  - Replaced inaccurate `KDPA Certified` badge in `Settings` with `DPIA In Progress`, bound tenant identity read-only for real users, and persisted gateway toggle preferences.
+  - Replaced simulated connector ping timers in `IntegrationsView` and `AiAuditView` with live `/api/system/status` checks.
+  - Restricted the `Sidebar` account switcher to guest sandbox and supervisory roles, replaced native `window.confirm` in `DataManagement` with an inline confirmation step, aligned footer/package versions to `2.14`, and updated `manifest.json` copy.
+- **Monogram Polish & Tests (`server/store.ts`, `tests/securityRulesSpec.test.ts`):**
+  - Skipped common honorifics (`Dr.`, `Prof.`, `Mr.`, `Mrs.`, `Ms.`) when computing avatar monograms.
+  - Added `tests/securityRulesSpec.test.ts` validating `firestore.rules` invariants and additional validation/profile edge cases (41 total tests).
+
+## [2.14.0] - 2026-12-28
+
+### Multi-User Architecture, Backend Hardening & Database Security Upgrade
+- **Shared Strict Validation & Canonical Tenant IDs (`utils/validation.ts`, `types.ts`):**
+  - Added canonical `normalizeFacilityId()` matching existing Firestore partition keys while unifying store, server, and client lookups.
+  - Added strict runtime validators for debt items, debt patches, SHA claims, recovery entries, baseline configs, profile self-updates, facility team members, and bounded pagination parameters.
+  - Extended shared domain types with `FacilityMemberRole`, `FacilityMember`, `PaginatedResult<T>`, and optional version/audit metadata (`version`, `createdAt`, `createdBy`, `updatedAt`, `updatedBy`).
+- **Backend Security & Store Durability (`server/security.ts`, `server/firebaseAdmin.ts`, `server/store.ts`):**
+  - Upgraded session tokens to base64url JSON v2 (`ver: 2`, `jti`, `sub`, `role`, `facilityCode`, `facilityId`, `iat`, `exp`) signed with HMAC-SHA256 and verified with `crypto.timingSafeEqual`.
+  - Added prototype-pollution key stripping in `sanitizePayload` and `X-Request-Id` correlation middleware.
+  - Removed the cross-tenant default facility fallback in `server/firebaseAdmin.ts` so unknown Google accounts complete onboarding instead of entering another hospital's partition; added `/supervisors/{uid}` lookup and fetch timeouts.
+  - Refactored `server/store.ts` to `Map`-based tenant storage, atomic temp-file writes (`tmp` + `renameSync`) with corrupt-file backup and graceful `flushSync()`, duplicate batch deduplication, optimistic concurrency (`expectedVersion` returning HTTP `409`), pagination helpers, actor-attributed audit logs, and conflict-safe `registerFacilityAtomic()` with last-admin protection.
+  - Fixed the multi-user bug where registering a second user with the same `facilityCode` dropped existing colleagues from the registry.
+- **Database Blueprint & Firestore Rules (`firebase-blueprint.json`, `firestore.rules`, `services/firebase.ts`):**
+  - Aligned `firebase-blueprint.json` with live TypeScript schemas and added `SupervisorGrant`, `FacilityMember`, `RecoveryLogEntry`, `BaselineConfig`, `ReportOutput`, and `AuditLogEntry`.
+  - Hardened `firestore.rules` with trusted read-only `/supervisors/{uid}` grants (eliminating client role self-escalation), `email_verified == true` checks, strict `hasAll`/`hasOnly`/type/size schema validation, immutable IDs/ownership fields, multi-user facility RBAC, and read-only `/test/connection`.
+- **Multi-User API & Team Access UI (`server.ts`, `services/apiService.ts`, `App.tsx`, `components/auth/SignInView.tsx`, `components/views/ProfileView.tsx`):**
+  - Added `GET/PUT /api/auth/profile` and `GET/POST/PATCH/DELETE /api/facility/members` with role gating and conflict protection (`409`).
+  - Added JSON `404` handling for unknown `/api/*` routes, global error handling (no prod stack traces), HTTP timeouts, and graceful `SIGTERM`/`SIGINT` shutdown.
+  - Protected `/api/system/status` with `tenantReadAuth` and tightened `getTenantContext` to fail closed.
+  - Removed the unauthenticated guest-to-admin bypass button in `ProfileView`, locked verified email read-only, persisted profile updates, cleared `kazira_auth_token` on sign-out, gated supervisory profile fetches in `App.tsx`, surfaced registration conflicts in `SignInView`, and added a Facility Team & Role Access panel.
+- **Tests & CI Parity (`tests/multiUserBackend.test.ts`, `package.json`, `package-lock.json`):**
+  - Added `"typecheck": "tsc --noEmit --noUnusedLocals"` and expanded automated tests covering validators, v2 tokens, sanitization, multi-user isolation, conflict guards, last-admin protection, concurrency, deduplication, and pagination.
+
 ## [2.13.1] - 2026-12-08
 
 ### Security Hardening, Lockfile Sync & Docs Alignment

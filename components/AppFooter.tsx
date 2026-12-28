@@ -55,7 +55,7 @@ export const AppFooter: React.FC<AppFooterProps> = ({
                     Kazira
                   </span>
                   <span className="text-[10px] font-label-mono font-medium px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant">
-                    v2.7
+                    v2.14
                   </span>
                 </div>
                 <span className="text-[11px] text-on-surface-variant/80 font-body">

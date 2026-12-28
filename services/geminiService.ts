@@ -123,8 +123,6 @@ export const signOffHealthcareSkill = async (
   id: string,
   status: HumanSignOffStatus,
   reviewerNotes?: string,
-  reviewerName?: string,
-  reviewerRole?: string,
   commitToLedger: boolean = true
 ): Promise<any> => {
   const response = await fetch('/api/ai/healthcare-skills/sign-off', {
@@ -134,14 +132,13 @@ export const signOffHealthcareSkill = async (
       id,
       status,
       reviewerNotes,
-      reviewerName,
-      reviewerRole,
       commitToLedger
     })
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to record clinical sign-off (${response.status}).`);
+    const errorData = await response.json().catch(() => ({}));
+    throw new Error(errorData.error || `Failed to record clinical sign-off (${response.status}).`);
   }
 
   return response.json();
@@ -153,6 +150,10 @@ export const getHealthcareSkillHistory = async (): Promise<HealthcareSkillExecut
   });
 
   if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(errorData.error || 'Unauthorized to load skill history.');
+    }
     return [];
   }
 

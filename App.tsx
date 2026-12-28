@@ -15,10 +15,12 @@ import { processClinicData } from './utils/dataPipeline';
 import { trackEvent, trackPageView } from './utils/analytics';
 import { safeStorage } from './utils/storage';
 import { getInitialTheme, applyTheme, Theme } from './utils/theme';
-import { apiService } from './services/apiService';
+import { apiService, ApiError } from './services/apiService';
 import { 
   signOutFirebase, 
-  saveDebtToFirestore
+  saveDebtToFirestore,
+  saveRecoveryLogToFirestore,
+  updateUserSelfProfileInFirestore
 } from './services/firebase';
 import ErrorBoundary from './components/ErrorBoundary';
 import CookieConsent from './components/CookieConsent';
@@ -207,6 +209,20 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  // Redirect authenticated non-guest users to sign-in cleanly on 401 session expiry
+  useEffect(() => {
+    apiService.setUnauthorizedHandler((reason) => {
+      if (!isAuthenticated || activeProfile.isGuest) return;
+      apiService.clearSession();
+      setIsAuthenticated(false);
+      safeStorage.setItem('kazira_authenticated', 'false');
+      toast.warning('Session Expired', {
+        description: reason || 'Please sign in again to continue.',
+      });
+    });
+    return () => apiService.setUnauthorizedHandler(null);
+  }, [isAuthenticated, activeProfile.isGuest]);
+
   // Unified Toast Helper (Single Notification Pipeline)
   const showCustomToast = (
     title: string, 
@@ -239,9 +255,9 @@ export const App: React.FC = () => {
   };
 
   const handleSignUp = (newProfile: UserProfile) => {
-    // Add to registered profiles list and persist locally
+    // Add to registered profiles list and persist locally (preserve teammates in same facility)
     setRegisteredProfiles(prev => {
-      const filtered = prev.filter(p => p.id !== newProfile.id && p.facilityCode !== newProfile.facilityCode);
+      const filtered = prev.filter(p => p.id !== newProfile.id);
       const updated = [...filtered, newProfile];
       safeStorage.setItem('kazira_registered_profiles', JSON.stringify(updated));
       return updated;
@@ -277,6 +293,7 @@ export const App: React.FC = () => {
 
   const handleSignOut = () => {
     signOutFirebase().catch(() => {});
+    apiService.clearSession();
     setIsAuthenticated(false);
     safeStorage.setItem('kazira_authenticated', 'false');
     showCustomToast(
@@ -313,7 +330,25 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleUpdateProfile = (updated: UserProfile) => {
+  const handleUpdateProfile = async (updated: UserProfile) => {
+    const patch = {
+      name: updated.name,
+      title: updated.title,
+      department: updated.department,
+      phone: updated.phone,
+    };
+
+    if (!updated.isGuest) {
+      const saved = await apiService.updateProfile(patch);
+      setActiveProfile(saved);
+      safeStorage.setItem('kazira_active_profile', JSON.stringify(saved));
+      updateUserSelfProfileInFirestore(saved.id, {
+        ...patch,
+        avatarMonogram: saved.avatarMonogram,
+      }).catch(e => console.warn('Firestore profile update notice:', e));
+      return;
+    }
+
     setActiveProfile(updated);
     safeStorage.setItem('kazira_active_profile', JSON.stringify(updated));
   };
@@ -350,13 +385,39 @@ export const App: React.FC = () => {
   const currentFacilityCode = activeProfile.facilityCode || '14920';
 
   const handleUpdateDebt = (updatedItem: DebtItem) => {
+    const previousItem = debts.find(d => d.id === updatedItem.id);
+    const storageKey = isCurrentGuest ? 'kazira_debt_items_guest' : `kazira_debt_items_${currentFacilityCode}`;
     const updatedList = debts.map((d) => (d.id === updatedItem.id ? updatedItem : d));
     setDebts(updatedList);
-    const storageKey = isCurrentGuest ? 'kazira_debt_items_guest' : `kazira_debt_items_${currentFacilityCode}`;
     safeStorage.setItem(storageKey, JSON.stringify(updatedList));
 
-    // Sync to full-stack server store with sovereign tenant context
-    apiService.updateDebtItem(updatedItem.id, updatedItem, isCurrentGuest, currentFacilityCode);
+    // Sync to full-stack server store with optimistic concurrency check
+    apiService
+      .updateDebtItem(updatedItem.id, updatedItem, isCurrentGuest, currentFacilityCode, previousItem?.version)
+      .then(serverSaved => {
+        if (serverSaved) {
+          setDebts(prev => {
+            const next = prev.map(d => (d.id === serverSaved.id ? serverSaved : d));
+            safeStorage.setItem(storageKey, JSON.stringify(next));
+            return next;
+          });
+        }
+      })
+      .catch(err => {
+        if (err instanceof ApiError && err.status === 409) {
+          showCustomToast(
+            'Record Updated by Teammate',
+            err.message || 'Reloading latest version from the server.',
+            'warn'
+          );
+          apiService.fetchDebts(isCurrentGuest, currentFacilityCode).then(fresh => {
+            setDebts(fresh);
+            safeStorage.setItem(storageKey, JSON.stringify(fresh));
+          });
+        } else if (err instanceof ApiError) {
+          showCustomToast('Sync Issue', err.message, 'warn');
+        }
+      });
 
     // Sync to cloud Firestore database
     if (!isCurrentGuest) {
@@ -383,7 +444,14 @@ export const App: React.FC = () => {
       setLogEntries(updatedLog);
       const logStorageKey = isCurrentGuest ? 'kazira_recovery_entries_guest' : `kazira_recovery_entries_${currentFacilityCode}`;
       safeStorage.setItem(logStorageKey, JSON.stringify(updatedLog));
-      apiService.saveRecoveryEntry(newEntry, isCurrentGuest, currentFacilityCode);
+      apiService.saveRecoveryEntry(newEntry, isCurrentGuest, currentFacilityCode).catch(err => {
+        if (err instanceof ApiError) {
+          showCustomToast('Recovery Log Sync Issue', err.message, 'warn');
+        }
+      });
+      if (!isCurrentGuest) {
+        saveRecoveryLogToFirestore(currentFacilityCode, newEntry).catch(e => console.warn('Firestore recovery log sync note:', e));
+      }
     }
   };
 
@@ -392,7 +460,11 @@ export const App: React.FC = () => {
     setDebts(updatedList);
     const storageKey = isCurrentGuest ? 'kazira_debt_items_guest' : `kazira_debt_items_${currentFacilityCode}`;
     safeStorage.setItem(storageKey, JSON.stringify(updatedList));
-    apiService.saveDebtItem(newItem, isCurrentGuest, currentFacilityCode);
+    apiService.saveDebtItem(newItem, isCurrentGuest, currentFacilityCode).catch(err => {
+      if (err instanceof ApiError) {
+        showCustomToast('Debt Save Rejected', err.message, 'warn');
+      }
+    });
 
     // Sync to cloud Firestore database
     if (!isCurrentGuest) {
@@ -406,7 +478,12 @@ export const App: React.FC = () => {
     setDebts(updatedList);
     const storageKey = isCurrentGuest ? 'kazira_debt_items_guest' : `kazira_debt_items_${currentFacilityCode}`;
     safeStorage.setItem(storageKey, JSON.stringify(updatedList));
-    await apiService.saveDebtItemsBatch(newItems, isCurrentGuest, currentFacilityCode);
+    try {
+      await apiService.saveDebtItemsBatch(newItems, isCurrentGuest, currentFacilityCode);
+    } catch (err: any) {
+      showCustomToast('Batch Import Rejected', err?.message || 'One or more rows failed validation.', 'warn');
+      return;
+    }
 
     // Sync to cloud Firestore database
     if (!isCurrentGuest) {
@@ -435,19 +512,21 @@ export const App: React.FC = () => {
       setServerOnline(Boolean(statusData));
     });
 
-    // Synchronize registered profiles from persistent backend
-    apiService.fetchRegisteredProfiles().then(serverProfiles => {
-      if (serverProfiles && serverProfiles.length > 0) {
-        setRegisteredProfiles(prev => {
-          const map = new Map<string, UserProfile>();
-          prev.forEach(p => map.set(p.facilityCode || p.id, p));
-          serverProfiles.forEach(p => map.set(p.facilityCode || p.id, p));
-          const merged = Array.from(map.values());
-          safeStorage.setItem('kazira_registered_profiles', JSON.stringify(merged));
-          return merged;
-        });
-      }
-    }).catch(() => {});
+    // Synchronize registered profiles only for verified supervisory oversight roles
+    if (activeProfile.role === 'moh' || activeProfile.role === 'county_health') {
+      apiService.fetchRegisteredProfiles().then(serverProfiles => {
+        if (serverProfiles && serverProfiles.length > 0) {
+          setRegisteredProfiles(prev => {
+            const map = new Map<string, UserProfile>();
+            prev.forEach(p => map.set(p.id, p));
+            serverProfiles.forEach(p => map.set(p.id, p));
+            const merged = Array.from(map.values());
+            safeStorage.setItem('kazira_registered_profiles', JSON.stringify(merged));
+            return merged;
+          });
+        }
+      }).catch(() => {});
+    }
 
     // Tenant-isolated data fetching
     apiService.fetchDebts(isCurrentGuest, currentFacilityCode).then(serverDebts => {
@@ -535,12 +614,12 @@ export const App: React.FC = () => {
         const r = reconData.reconciliation;
         deterministicSummary = reconData.summaryText || '';
         deterministicMetrics = {
-          revenueThisWeek: r.totalBilledRevenueKes > 0 ? r.totalBilledRevenueKes : 2450000,
-          revenueLastWeek: 2180000,
-          utilization: 78.5,
-          cancellations: 12,
+          revenueThisWeek: r.totalBilledRevenueKes > 0 ? r.totalBilledRevenueKes : (isCurrentGuest ? 2450000 : 0),
+          revenueLastWeek: isCurrentGuest ? 2180000 : 0,
+          utilization: isCurrentGuest ? 78.5 : 0,
+          cancellations: isCurrentGuest ? 12 : 0,
           unbilledRevenueKes: r.totalUnbilledRevenueKes,
-          shaReimbursementPendingKes: 310000,
+          shaReimbursementPendingKes: isCurrentGuest ? 310000 : 0,
           shaClaimVolume: r.totalProceduresPerformed,
           procedureMix: Object.entries(r.departmentBreakdown).map(([dept, d]: [string, any]) => ({
             name: dept,
@@ -585,7 +664,11 @@ export const App: React.FC = () => {
       const updatedHistory = [newReport, ...history].slice(0, 10);
       setHistory(updatedHistory);
       safeStorage.setItem('kazira_history', JSON.stringify(updatedHistory));
-      apiService.saveReport(newReport);
+      apiService.saveReport(newReport, isCurrentGuest, currentFacilityCode).catch(err => {
+        if (err instanceof ApiError) {
+          showCustomToast('Report Sync Issue', err.message, 'warn');
+        }
+      });
 
       showCustomToast(
         'Dual-Loop Audit Complete',
@@ -595,7 +678,11 @@ export const App: React.FC = () => {
     } catch (err: any) {
       console.error(err);
       setStatus(AppStatus.IDLE);
-      showCustomToast('Audit Notice', 'Completed audit pass with cached baseline telemetry and verified parity.', 'info');
+      showCustomToast(
+        'Audit Incomplete',
+        err?.message || 'Unable to complete the audit pass right now. Please try again.',
+        'warn'
+      );
     }
   };
 
@@ -685,6 +772,7 @@ export const App: React.FC = () => {
                 onOpenCsvIngestion={() => setIsCsvIngestOpen(true)}
                 onShowToast={showCustomToast}
                 isGuest={isCurrentGuest}
+                activeProfile={activeProfile}
               />
             )}
 
@@ -711,6 +799,7 @@ export const App: React.FC = () => {
               <IntegrationsView 
                 onShowToast={showCustomToast}
                 onOpenCsvIngestion={() => setIsCsvIngestOpen(true)}
+                activeProfile={activeProfile}
               />
             )}
 
@@ -794,7 +883,7 @@ export const App: React.FC = () => {
                       </h3>
                       <div className="mt-2 flex gap-2">
                         <span className="px-2 py-0.5 bg-surface-container text-on-surface font-label-mono text-[10px] rounded font-semibold">
-                          KES {item.metrics?.revenueThisWeek?.toLocaleString() || '8,420,500'}
+                          KES {(item.metrics?.revenueThisWeek ?? 0).toLocaleString()}
                         </span>
                       </div>
                     </div>
@@ -847,7 +936,7 @@ export const App: React.FC = () => {
           </Modal>
 
           <Modal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} title="System Settings">
-            <Settings onClose={() => setIsSettingsOpen(false)} onThemeChanged={setTheme} />
+            <Settings onClose={() => setIsSettingsOpen(false)} onThemeChanged={setTheme} activeProfile={activeProfile} />
           </Modal>
 
           {isCsvIngestOpen && (

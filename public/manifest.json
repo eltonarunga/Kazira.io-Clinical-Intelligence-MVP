@@ -1,7 +1,7 @@
 {
   "name": "Kazira Clinical Intelligence",
   "short_name": "Kazira",
-  "description": "Autonomous clinic intelligence system designed to replace manual business analysis.",
+  "description": "Audited healthcare revenue recovery, unbilled gap detection, and SHA compliance platform for Kenyan clinics and hospitals.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#faf9f6",

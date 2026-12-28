@@ -70,7 +70,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             </span>
             <span className="hidden sm:inline text-outline-variant text-xs">•</span>
             <span className="text-xs text-on-surface-variant font-medium hidden sm:inline truncate max-w-[140px] md:max-w-[220px] lg:max-w-[320px]" title={`${activeProfile?.facilityName || 'Facility'} (${activeProfile?.facilityCode || ''})`}>
-              {activeProfile?.facilityName || 'Nairobi West Memorial Hospital'}
+              {activeProfile?.facilityName || 'Clinical Facility'}
             </span>
           </div>
         </button>
@@ -119,11 +119,11 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           {/* Profile Name & Role (Desktop) */}
           <div className="hidden md:flex flex-col text-left pr-0.5">
             <span className="text-xs font-semibold text-on-surface leading-tight truncate max-w-[130px] lg:max-w-[180px]">
-              {(activeProfile?.name || 'Dr. Amina Mutua').split(',')[0]}
+              {(activeProfile?.name || 'Authorized User').split(',')[0]}
             </span>
             <div className="flex items-center gap-1.5">
               <span className="text-[10px] text-on-surface-variant leading-none font-medium truncate max-w-[120px]">
-                {activeProfile?.isGuest ? 'Guest Sandbox' : (activeProfile?.facilityCode || 'MFL #14920')}
+                {activeProfile?.isGuest ? 'Guest Sandbox' : (activeProfile?.facilityCode || 'Unassigned')}
               </span>
               <span className="w-1.5 h-1.5 rounded-full bg-primary shrink-0" />
             </div>

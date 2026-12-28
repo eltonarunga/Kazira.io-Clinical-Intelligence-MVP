@@ -8,12 +8,17 @@ import {
   Download,
   FileSpreadsheet
 } from 'lucide-react';
-import { DebtItem } from '../../types';
+import { DebtItem, UserProfile } from '../../types';
 import { exportDebtsToCsv } from '../../utils/exportCsv';
 import { sanitizeInput, validateKesAmount } from '../../utils/sanitize';
+import { apiService } from '../../services/apiService';
+
+type LedgerDepartment = 'theatre' | 'radiology' | 'lab' | 'casualty' | 'obgyn';
+const VALID_DEPARTMENTS: readonly LedgerDepartment[] = ['theatre', 'radiology', 'lab', 'casualty', 'obgyn'];
 
 export interface LedgerItem {
   id: string;
+  debtId: string;
   patientToken: string;
   time: string;
   location: string;
@@ -23,7 +28,7 @@ export interface LedgerItem {
   estimatedKes: number;
   rootCause: string;
   status: 'Unbilled' | 'SHA Review' | 'SMS Sent' | 'Resolved';
-  department: 'theatre' | 'radiology' | 'lab' | 'casualty' | 'obgyn';
+  department: LedgerDepartment;
   missingItem: string;
   smsText: string;
 }
@@ -31,6 +36,7 @@ export interface LedgerItem {
 const GUEST_SAMPLE_LEDGER_ITEMS: LedgerItem[] = [
   {
     id: '8812',
+    debtId: 'DEBT-8812',
     patientToken: 'ANON-PAT-8812',
     time: 'Today 11:45',
     location: 'Radiology Room B',
@@ -46,6 +52,7 @@ const GUEST_SAMPLE_LEDGER_ITEMS: LedgerItem[] = [
   },
   {
     id: '7490',
+    debtId: 'DEBT-7490',
     patientToken: 'ANON-PAT-7490',
     time: 'Today 09:12',
     location: 'Main Theatre 2',
@@ -61,6 +68,7 @@ const GUEST_SAMPLE_LEDGER_ITEMS: LedgerItem[] = [
   },
   {
     id: '6201',
+    debtId: 'DEBT-6201',
     patientToken: 'ANON-PAT-6201',
     time: 'Yesterday 16:30',
     location: 'Core Laboratory',
@@ -76,6 +84,7 @@ const GUEST_SAMPLE_LEDGER_ITEMS: LedgerItem[] = [
   },
   {
     id: '5539',
+    debtId: 'DEBT-5539',
     patientToken: 'ANON-PAT-5539',
     time: '24 Oct 14:10',
     location: 'Ward 3 (Surgical)',
@@ -91,6 +100,7 @@ const GUEST_SAMPLE_LEDGER_ITEMS: LedgerItem[] = [
   },
   {
     id: '4119',
+    debtId: 'DEBT-4119',
     patientToken: 'ANON-PAT-4119',
     time: '24 Oct 10:20',
     location: 'Casualty / ER',
@@ -112,8 +122,13 @@ function mapDebtToLedgerItem(d: DebtItem): LedgerItem {
   else if (d.status === 'escalated') mappedStatus = 'SHA Review';
   else if (d.status === 'pending') mappedStatus = 'Unbilled';
 
+  const department: LedgerDepartment = VALID_DEPARTMENTS.includes(d.department as LedgerDepartment)
+    ? (d.department as LedgerDepartment)
+    : 'theatre';
+
   return {
-    id: d.id.replace('DEBT-', ''),
+    id: d.id.replace(/^DEBT-/, ''),
+    debtId: d.id,
     patientToken: d.patientRef || `PAT-${d.id.slice(-4)}`,
     time: d.datePerformed || 'Recent',
     location: d.department === 'theatre' ? 'Main Theatre' : d.department === 'radiology' ? 'Radiology Wing' : 'Clinical Ward',
@@ -123,7 +138,7 @@ function mapDebtToLedgerItem(d: DebtItem): LedgerItem {
     estimatedKes: d.estimatedKes,
     rootCause: d.notes || d.gapType || 'Discovered Procedural Gap',
     status: mappedStatus,
-    department: (d.department && ['theatre', 'radiology', 'lab', 'casualty', 'obgyn'].includes(d.department) ? d.department : 'theatre') as any,
+    department,
     missingItem: d.gapType || d.procedureName,
     smsText: `Jambo, outstanding procedural balance KES ${d.estimatedKes.toLocaleString()} for ref ${d.patientRef}.`
   };
@@ -137,6 +152,7 @@ interface UnbilledGapLedgerViewProps {
   onOpenCsvIngestion?: () => void;
   onShowToast: (title: string, msg: string, type?: 'success' | 'warn' | 'info' | 'sms' | 'audit') => void;
   isGuest?: boolean;
+  activeProfile?: UserProfile;
 }
 
 export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
@@ -146,7 +162,8 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
   onBatchAddDebts,
   onOpenCsvIngestion,
   onShowToast,
-  isGuest = false
+  isGuest = false,
+  activeProfile
 }) => {
   // Synchronize items: guest profile gets demo items to explore; real users get strictly their real items
   const [items, setItems] = useState<LedgerItem[]>(() => {
@@ -210,15 +227,25 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
   const smsSentCount = items.filter(i => i.status === 'SMS Sent').length;
   const resolvedCount = items.filter(i => i.status === 'Resolved').length;
 
-  const handleSendSms = (item: LedgerItem) => {
-    setItems(prev => prev.map(i => i.id === item.id ? { ...i, status: 'SMS Sent' } : i));
-    onShowToast('SMS Dispatched', `Payment reminder sent to ${item.patientToken} for KES ${item.estimatedKes.toLocaleString()}.`, 'sms');
+  const handleSendSms = async (item: LedgerItem) => {
+    try {
+      const result = await apiService.dispatchSMS(item.patientToken, item.smsText, 'BILLING_REMINDER');
+      setItems(prev => prev.map(i => i.debtId === item.debtId ? { ...i, status: 'SMS Sent' } : i));
+      const modeSuffix = result?.mode === 'sandbox' ? ' (sandbox mode)' : '';
+      onShowToast(
+        'SMS Queued',
+        `Payment reminder dispatched for ${item.patientToken} (KES ${item.estimatedKes.toLocaleString()})${modeSuffix}.`,
+        'sms'
+      );
+    } catch (err: any) {
+      onShowToast('SMS Dispatch Failed', err?.message || 'Unable to send payment reminder right now.', 'warn');
+    }
   };
 
   const handleResolve = (item: LedgerItem) => {
-    setItems(prev => prev.map(i => i.id === item.id ? { ...i, status: 'Resolved' } : i));
+    setItems(prev => prev.map(i => i.debtId === item.debtId ? { ...i, status: 'Resolved' } : i));
     if (onUpdateDebt) {
-      const existing = debts.find(d => d.id === `DEBT-${item.id}` || d.patientRef === item.patientToken);
+      const existing = debts.find(d => d.id === item.debtId);
       if (existing) {
         onUpdateDebt({
           ...existing,
@@ -228,7 +255,7 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
         });
       } else {
         onUpdateDebt({
-          id: `DEBT-${item.id}`,
+          id: item.debtId,
           patientRef: item.patientToken,
           procedureName: item.procedure,
           datePerformed: new Date().toISOString().split('T')[0],
@@ -247,7 +274,7 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
 
   const handleCreateGap = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanPatId = sanitizeInput(formPatId) || `ANON-PAT-${Math.floor(1000 + Math.random() * 9000)}`;
+    const cleanPatId = sanitizeInput(formPatId) || `ANON-PAT-${Date.now().toString(36).slice(-4).toUpperCase()}`;
     const cleanProcedure = sanitizeInput(formProcedure) || 'Clinical Service / Consumables';
     const cleanDesc = sanitizeInput(formDesc) || 'Unrecorded consumable';
     const parsedKes = validateKesAmount(formEstKes);
@@ -257,13 +284,15 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
       return;
     }
 
-    const newId = String(Date.now()).slice(-4);
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+    const debtId = `DEBT-${suffix}`;
     const newItem: LedgerItem = {
-      id: newId,
+      id: suffix,
+      debtId,
       patientToken: cleanPatId,
       time: 'Just now',
       location: formDept === 'theatre' ? 'Main Theatre' : formDept === 'radiology' ? 'Radiology Wing' : 'General Ward',
-      doctor: 'Attending Clinician',
+      doctor: activeProfile?.name || 'Attending Clinician',
       procedure: cleanProcedure,
       tariff: 'PROC-MANUAL',
       estimatedKes: parsedKes,
@@ -271,7 +300,7 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
       status: 'Unbilled',
       department: formDept,
       missingItem: cleanDesc,
-      smsText: `Jambo, your facility invoice #${newId} has an unbilled procedural balance of KES ${parsedKes.toLocaleString()}.`
+      smsText: `Jambo, your facility invoice #${suffix} has an unbilled procedural balance of KES ${parsedKes.toLocaleString()}.`
     };
 
     setItems([newItem, ...items]);
@@ -279,7 +308,7 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
 
     if (onAddDebt) {
       onAddDebt({
-        id: `DEBT-${newItem.id}`,
+        id: debtId,
         patientRef: newItem.patientToken,
         procedureName: newItem.procedure,
         datePerformed: new Date().toISOString().split('T')[0],
@@ -288,7 +317,8 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
         estimatedKes: newItem.estimatedKes,
         attribution: 'manually_identified',
         status: 'pending',
-        department: newItem.department
+        department: newItem.department,
+        doctorName: newItem.doctor
       });
     }
 
@@ -671,7 +701,7 @@ export const UnbilledGapLedgerView: React.FC<UnbilledGapLedgerViewProps> = ({
                 <label className="block text-on-surface-variant font-medium mb-1">Department</label>
                 <select 
                   value={formDept}
-                  onChange={(e) => setFormDept(e.target.value as any)}
+                  onChange={(e) => setFormDept(e.target.value as LedgerDepartment)}
                   className="w-full px-3 py-2 bg-surface-container rounded border border-outline-variant/20 focus:outline-hidden focus:border-primary text-on-surface cursor-pointer"
                 >
                   <option value="theatre">Main Theatre / Surgical</option>

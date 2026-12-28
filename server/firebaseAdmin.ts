@@ -1,7 +1,8 @@
 import { initializeApp, getApps, App } from 'firebase-admin/app';
-import { getAuth, Auth } from 'firebase-admin/auth';
+import { getAuth, Auth, DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore, Firestore } from 'firebase-admin/firestore';
 import { UserProfile } from '../types';
+import { normalizeFacilityId } from '../utils/validation';
 import { serverEnv } from './env';
 
 const { projectId, databaseId } = serverEnv.firebase;
@@ -16,9 +17,6 @@ export const adminDb: Firestore = getFirestore(app, databaseId);
 // Track whether backend service account has IAM credentials on the Firestore database
 export let isFirestoreAdminAvailable: boolean = true;
 
-/**
- * Decodes Firestore REST API typed values into plain JavaScript values.
- */
 function decodeFirestoreValue(val: any): any {
   if (!val || typeof val !== 'object') return val;
   if ('stringValue' in val) return val.stringValue;
@@ -39,18 +37,22 @@ function decodeFirestoreValue(val: any): any {
 
 /**
  * Queries Firestore REST API using the user's authenticated Firebase ID token.
- * This runs securely with the caller's identity and is evaluated against firestore.rules.
+ * Runs with the caller's identity and is evaluated against firestore.rules.
  */
-export async function fetchFirestoreDocWithIdToken(docPath: string, idToken?: string): Promise<Record<string, any> | null> {
+export async function fetchFirestoreDocWithIdToken(
+  docPath: string,
+  idToken?: string
+): Promise<Record<string, any> | null> {
   if (!idToken || typeof idToken !== 'string') return null;
   try {
     const cleanDoc = docPath.startsWith('/') ? docPath.slice(1) : docPath;
     const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents/${cleanDoc}`;
     const res = await fetch(url, {
       headers: {
-        'Authorization': `Bearer ${idToken}`,
-        'Content-Type': 'application/json'
-      }
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(8_000),
     });
 
     if (!res.ok) {
@@ -71,10 +73,14 @@ export async function fetchFirestoreDocWithIdToken(docPath: string, idToken?: st
   }
 }
 
+export function isVerifiedEmailToken(decoded: DecodedIdToken): boolean {
+  return Boolean(decoded.email && decoded.email_verified === true);
+}
+
 /**
  * Verifies a Firebase ID token sent from the client.
  */
-export async function verifyFirebaseIdToken(idToken: string) {
+export async function verifyFirebaseIdToken(idToken: string): Promise<DecodedIdToken> {
   if (!idToken || typeof idToken !== 'string') {
     throw new Error('Missing or invalid Firebase ID token.');
   }
@@ -82,23 +88,62 @@ export async function verifyFirebaseIdToken(idToken: string) {
 }
 
 /**
- * Fetches user profile directly from Firestore authoritative store or verified profile caches.
- * Handles environments where backend service account does not hold IAM Firestore Admin rights.
+ * Looks up trusted supervisory role grant from /supervisors/{uid}.
+ * Clients cannot write to /supervisors, preventing self-escalation to moh / county_health.
+ */
+export async function getTrustedSupervisorRole(
+  uid: string,
+  idToken?: string
+): Promise<'moh' | 'county_health' | null> {
+  if (idToken) {
+    const doc = await fetchFirestoreDocWithIdToken(`supervisors/${uid}`, idToken);
+    if (doc?.role === 'moh' || doc?.role === 'county_health') {
+      return doc.role;
+    }
+  }
+  if (isFirestoreAdminAvailable) {
+    try {
+      const snap = await adminDb.collection('supervisors').doc(uid).get();
+      const role = snap.data()?.role;
+      if (role === 'moh' || role === 'county_health') {
+        return role;
+      }
+    } catch (err: any) {
+      const isPermDenied = err.code === 7 || (err.message && err.message.includes('PERMISSION_DENIED'));
+      if (isPermDenied) {
+        isFirestoreAdminAvailable = false;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Fetches user profile from Firestore authoritative store or server registry.
+ * Returns null for unknown authenticated Google users so they complete onboarding
+ * instead of being routed into another facility's tenant partition.
  */
 export async function getUserProfileFromFirestore(
-  uid: string, 
-  email?: string, 
-  idToken?: string, 
-  clientProfile?: UserProfile
+  uid: string,
+  email?: string,
+  idToken?: string,
+  clientProfile?: Partial<UserProfile> | null
 ): Promise<UserProfile | null> {
-  // 1. Authoritative lookup: Query Cloud Firestore REST API using the caller's verified Firebase ID token
+  const supervisorRole = await getTrustedSupervisorRole(uid, idToken);
+
+  // 1. Authoritative lookup via Cloud Firestore REST API using caller's verified Firebase ID token
   if (idToken) {
     const restDoc = await fetchFirestoreDocWithIdToken(`users/${uid}`, idToken);
     if (restDoc && restDoc.name && restDoc.facilityCode) {
+      const resolvedRole =
+        supervisorRole || (restDoc.role === 'guest' ? 'guest' : 'facility_admin');
       return {
+        ...(restDoc as UserProfile),
         id: uid,
-        ...restDoc
-      } as UserProfile;
+        email: email || restDoc.email,
+        facilityId: normalizeFacilityId(restDoc.facilityCode),
+        role: resolvedRole,
+      };
     }
   }
 
@@ -108,25 +153,41 @@ export async function getUserProfileFromFirestore(
       const docRef = adminDb.collection('users').doc(uid);
       const snap = await docRef.get();
       if (snap.exists) {
-        return { id: snap.id, ...snap.data() } as UserProfile;
+        const data = snap.data() as UserProfile;
+        const resolvedRole =
+          supervisorRole || (data.role === 'guest' ? 'guest' : 'facility_admin');
+        return {
+          ...data,
+          id: snap.id,
+          email: email || data.email,
+          facilityId: normalizeFacilityId(data.facilityCode),
+          role: resolvedRole,
+        };
       }
 
       if (email) {
-        const querySnap = await adminDb.collection('users')
+        const querySnap = await adminDb
+          .collection('users')
           .where('email', '==', email.toLowerCase().trim())
           .limit(1)
           .get();
 
         if (!querySnap.empty) {
           const found = querySnap.docs[0];
-          return { id: found.id, ...found.data() } as UserProfile;
+          const data = found.data() as UserProfile;
+          const resolvedRole =
+            supervisorRole || (data.role === 'guest' ? 'guest' : 'facility_admin');
+          return {
+            ...data,
+            id: found.id,
+            facilityId: normalizeFacilityId(data.facilityCode),
+            role: resolvedRole,
+          };
         }
       }
     } catch (err: any) {
       const isPermDenied = err.code === 7 || (err.message && err.message.includes('PERMISSION_DENIED'));
       if (isPermDenied) {
-        // Backend service account lacks Firestore IAM credentials in this container environment;
-        // disable further gRPC attempts to prevent recurring error log noise.
         isFirestoreAdminAvailable = false;
       } else {
         console.warn('[FirebaseAdmin] Firestore user profile notice:', err.message);
@@ -134,62 +195,40 @@ export async function getUserProfileFromFirestore(
     }
   }
 
-  // 3. Check official sample evaluator profiles catalog (never promotes external users to supervisory roles)
+  // 3. Check official sample evaluator profiles catalog (never promotes arbitrary emails)
   try {
     const { PROFILES } = await import('../constants/profiles');
-    const matchedProfile = PROFILES.find(p =>
-      p.id === uid ||
-      (email && p.email && p.email.toLowerCase() === email.toLowerCase())
+    const matchedProfile = PROFILES.find(
+      p => p.id === uid || (email && p.email && p.email.toLowerCase() === email.toLowerCase())
     );
     if (matchedProfile) {
       return {
         ...matchedProfile,
-        id: uid
+        id: uid,
+        facilityId: normalizeFacilityId(matchedProfile.facilityCode),
+        role: supervisorRole || matchedProfile.role,
       };
     }
   } catch {}
 
-  // 4. Fallback to client-supplied profile from verified Google Sign-In (strictly capped to facility_admin)
-  if (clientProfile && typeof clientProfile === 'object') {
+  // 4. Verified client profile is only accepted if the caller matches their own uid/email AND already has a facilityCode
+  // and only capped to facility_admin (unless backed by trusted /supervisors/{uid}).
+  if (clientProfile && typeof clientProfile === 'object' && clientProfile.facilityCode && clientProfile.name) {
     const matchesUid = clientProfile.id === uid;
-    const matchesEmail = email && clientProfile.email && clientProfile.email.toLowerCase() === email.toLowerCase();
+    const matchesEmail =
+      Boolean(email && clientProfile.email && clientProfile.email.toLowerCase() === email.toLowerCase());
     if (matchesUid || matchesEmail) {
+      const requestedRole = clientProfile.role === 'guest' ? 'guest' : 'facility_admin';
       return {
-        ...clientProfile,
+        ...(clientProfile as UserProfile),
         id: uid,
-        email: email || clientProfile.email,
-        // Never allow client-supplied payloads to self-assign supervisory roles (moh / county_health)
-        role: clientProfile.role === 'guest' ? 'guest' : 'facility_admin'
+        email: email || clientProfile.email || '',
+        facilityId: normalizeFacilityId(clientProfile.facilityCode),
+        role: supervisorRole || requestedRole,
       };
     }
   }
 
-  // 5. Synthesize an initial verified facility administrator profile for authenticated Google users
-  if (email && email.includes('@')) {
-    const cleanName = email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-    return {
-      id: uid,
-      name: cleanName,
-      title: 'Chief Medical Officer & Facility Admin',
-      email: email,
-      role: 'facility_admin',
-      facilityName: 'Nairobi West Memorial Hospital',
-      facilityCode: 'MFL #14920',
-      facilityType: 'private',
-      avatarMonogram: cleanName.slice(0, 2).toUpperCase(),
-      avatarColor: 'bg-[#005235] text-white',
-      isGuest: false,
-      department: 'Executive Administration & Clinical Services',
-      phone: '+254 700 000 000',
-      permissions: [
-        'Full Revenue Cycle Management',
-        'Unbilled Gap Debt Resolution',
-        'SHA Claim Verification & Submission',
-        'Deterministic AI Dual-Loop Execution',
-        'Cloud Database Synchronization'
-      ]
-    };
-  }
-
+  // Never synthesize a default tenant partition (e.g. MFL #14920) for unknown Google users.
   return null;
 }

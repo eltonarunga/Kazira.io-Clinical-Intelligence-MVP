@@ -4,6 +4,30 @@ export type UserRole = 'facility_admin' | 'county_health' | 'moh' | 'guest';
 
 export type FacilityType = 'private' | 'public_faith';
 
+export type FacilityMemberRole = 'facility_admin' | 'clinician' | 'billing_officer' | 'auditor';
+
+export interface FacilityMember {
+  id: string;
+  facilityId: string;
+  facilityCode: string;
+  email: string;
+  name: string;
+  role: FacilityMemberRole;
+  status: 'active' | 'invited' | 'suspended';
+  department?: string;
+  invitedBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -12,6 +36,7 @@ export interface UserProfile {
   role: UserRole;
   facilityName: string;
   facilityCode: string;
+  facilityId?: string;
   facilityType: FacilityType;
   avatarMonogram: string;
   avatarColor?: string;
@@ -19,6 +44,8 @@ export interface UserProfile {
   department?: string;
   phone?: string;
   permissions: string[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type NavTab = 
@@ -30,10 +57,12 @@ export type NavTab =
   | 'profile';
 
 export interface ReportOutput {
+  id?: string;
   narrative: string;
   audit?: string;
   metrics?: MetricSummary;
   timestamp: string;
+  createdBy?: string;
 }
 
 export enum AppStatus {
@@ -113,6 +142,12 @@ export interface DebtItem {
   doctorName?: string;
   icd10Code?: string;
   notes?: string;
+  // Multi-user concurrency & audit trail
+  version?: number;
+  createdAt?: string;
+  createdBy?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface RecoveryLogEntry {
@@ -128,6 +163,8 @@ export interface RecoveryLogEntry {
   status: FlagStatus;
   invoiceRef?: string;
   resolutionNote?: string;
+  createdAt?: string;
+  createdBy?: string;
 }
 
 export interface BaselineConfig {
@@ -136,6 +173,8 @@ export interface BaselineConfig {
   baselineWeeks: number; // default 12 weeks
   preKaziraLeakageRateKes: number; // estimated pre-Kazira weekly leakage rate
   hospitalName?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 // =========================================
@@ -155,6 +194,12 @@ export interface ShaClaim {
   issueType?: 'tariff_cap' | 'missing_icd' | 'preauth_missing';
   issueDescription?: string;
   recommendedFix?: string;
+  // Multi-user concurrency & audit trail
+  version?: number;
+  createdAt?: string;
+  createdBy?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export const INITIAL_SHA_CLAIMS: ShaClaim[] = [

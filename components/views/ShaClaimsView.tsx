@@ -10,7 +10,8 @@ import {
   X
 } from 'lucide-react';
 import { ShaClaim as Claim, INITIAL_SHA_CLAIMS } from '../../types';
-import { apiService } from '../../services/apiService';
+import { apiService, ApiError } from '../../services/apiService';
+import { saveClaimToFirestore } from '../../services/firebase';
 import { safeStorage } from '../../utils/storage';
 
 interface ShaClaimsViewProps {
@@ -98,8 +99,29 @@ export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({
     const updated = claims.map(c => (c.id === claim.id ? fixedClaim : c));
     saveClaims(updated);
 
-    // Sync to backend
-    apiService.updateClaim(claim.id, fixedClaim, isGuest, facilityCode);
+    apiService
+      .updateClaim(claim.id, fixedClaim, isGuest, facilityCode, claim.version)
+      .then(serverClaim => {
+        if (serverClaim) {
+          setClaims(prev => {
+            const next = prev.map(c => (c.id === serverClaim.id ? serverClaim : c));
+            safeStorage.setItem(storageKey, JSON.stringify(next));
+            return next;
+          });
+        }
+      })
+      .catch(err => {
+        if (err instanceof ApiError && err.status === 409) {
+          onShowToast('Claim Updated by Teammate', err.message, 'warn');
+          apiService.fetchClaims(isGuest, facilityCode).then(fresh => saveClaims(fresh)).catch(() => {});
+        } else if (err instanceof ApiError) {
+          onShowToast('Update Issue', err.message, 'warn');
+        }
+      });
+
+    if (!isGuest) {
+      saveClaimToFirestore(facilityCode, fixedClaim).catch(e => console.warn('Firestore claim sync note:', e));
+    }
 
     if (claim.issueType === 'tariff_cap') {
       onShowToast('Tariff Adjusted', `Adjusted ${claim.id} to SHA standard cap of KES ${claim.cappedAmount.toLocaleString()}.`, 'success');
@@ -110,26 +132,22 @@ export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({
     }
   };
 
-  const handleSyncEmr = () => {
+  const handleSyncEmr = async () => {
     if (isGuest) {
-      onShowToast('Synced (Sandbox)', 'Refreshed 48 pending encounters from KenyaEMR.', 'info');
+      onShowToast('Synced (Sandbox)', 'Refreshed synthetic encounters from sandbox KenyaEMR connector.', 'info');
       return;
     }
-    const randomId = `SHA-CLM-${Math.floor(1000 + Math.random() * 9000)}`;
-    const syncedClaim: Claim = {
-      id: randomId,
-      memberId: `SHA-${Math.floor(10000 + Math.random() * 90000)}-K`,
-      diagnosis: 'Acute upper respiratory infection, unspecified',
-      icdCode: 'J06.9',
-      tariffCode: 'MED-OP-01',
-      tariffName: 'Outpatient Clinical Consultation',
-      originalAmount: 3500,
-      cappedAmount: 3500,
-      status: 'Ready'
-    };
-    saveClaims([syncedClaim, ...claims]);
-    apiService.saveClaim(syncedClaim, isGuest, facilityCode);
-    onShowToast('KenyaEMR Encounters Synced', `Ingested 1 verified clinical encounter (${randomId}) into batch.`, 'success');
+    try {
+      const res = await apiService.fetchFHIREncounters(20);
+      const count = Array.isArray(res?.bundle?.entry) ? res.bundle.entry.length : 0;
+      if (count > 0) {
+        onShowToast('KenyaEMR Encounters Checked', `Connected to FHIR gateway (${count} encounter record${count === 1 ? '' : 's'} returned).`, 'success');
+      } else {
+        onShowToast('No New Encounters', 'FHIR gateway returned zero new pending encounters.', 'info');
+      }
+    } catch (err: any) {
+      onShowToast('EMR Sync Unavailable', err?.message || 'Could not reach KenyaEMR FHIR endpoint.', 'warn');
+    }
   };
 
   const handleAddClaim = (e: React.FormEvent) => {
@@ -153,7 +171,23 @@ export const ShaClaimsView: React.FC<ShaClaimsViewProps> = ({
     };
 
     saveClaims([created, ...claims]);
-    apiService.saveClaim(created, isGuest, facilityCode);
+    apiService
+      .saveClaim(created, isGuest, facilityCode)
+      .then(serverSaved => {
+        setClaims(prev => {
+          const next = prev.map(c => (c.id === serverSaved.id ? serverSaved : c));
+          safeStorage.setItem(storageKey, JSON.stringify(next));
+          return next;
+        });
+      })
+      .catch(err => {
+        if (err instanceof ApiError) {
+          onShowToast('Claim Sync Issue', err.message, 'warn');
+        }
+      });
+    if (!isGuest) {
+      saveClaimToFirestore(facilityCode, created).catch(e => console.warn('Firestore claim sync note:', e));
+    }
     setIsAddModalOpen(false);
     setNewMemberId('');
     setNewDiagnosis('');
