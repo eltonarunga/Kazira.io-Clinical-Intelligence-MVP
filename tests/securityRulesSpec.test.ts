@@ -59,17 +59,19 @@ describe('Firestore Security Rules Static Invariants', () => {
     assert.doesNotMatch(supFn[1], /getUserData\(\)/);
   });
 
-  it('blocks self-assignment of moh/county_health on user create and keeps role/email/id immutable on update', () => {
-    const createFn = rules.match(/function isValidUserCreate\(userId\)\s*\{([\s\S]*?)\n    \}/);
-    assert.ok(createFn, 'Expected isValidUserCreate()');
-    assert.match(createFn[1], /data\.role in \['facility_admin', 'guest'\]/);
-    assert.match(createFn[1], /data\.email == request\.auth\.token\.email/);
+  it('blocks self-assignment of role or facility and keeps role/email/id/facility immutable on self-update', () => {
+    const createFn = rules.match(/function isValidAdminCreatedUser\(userId\)\s*\{([\s\S]*?)\n    \}/);
+    assert.ok(createFn, 'Expected isValidAdminCreatedUser()');
+    assert.match(createFn[1], /isClinicProfileRole\(data\.role\)/);
+    assert.match(rules, /allow create: if isEmailVerified\(\) &&\s*isValidAdminCreatedUser\(userId\) &&\s*isFacilityAdmin\(profileFacilityId\(incoming\(\)\)\);/);
+    assert.doesNotMatch(rules, /allow create: if isEmailVerified\(\) && isOwner\(userId\)/);
 
     const updateFn = rules.match(/function isValidUserSelfUpdate\(\)\s*\{([\s\S]*?)\n    \}/);
     assert.ok(updateFn, 'Expected isValidUserSelfUpdate()');
     for (const immutableField of ['id', 'role', 'email', 'facilityCode']) {
       assert.match(updateFn[1], new RegExp(`incoming\\(\\)\\.${immutableField} == existing\\(\\)\\.${immutableField}`));
     }
+    assert.match(updateFn[1], /incoming\(\)\.facilityId == existing\(\)\.facilityId/);
   });
 
   it('keeps /auditLogs append-only and /test/connection read-only get', () => {

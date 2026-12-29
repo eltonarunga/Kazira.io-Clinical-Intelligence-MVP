@@ -90,7 +90,19 @@ service cloud.firestore {
     }
 
     // Schema validators aligned with firebase-blueprint.json & utils/validation.ts
-    function isValidUserCreate(userId) {
+    function profileFacilityId(data) {
+      return ('facilityId' in data && data.facilityId is string && data.facilityId.size() > 0)
+        ? data.facilityId
+        : data.facilityCode;
+    }
+
+    function isClinicProfileRole(role) {
+      return role in ['facility_admin', 'guest'];
+    }
+
+    // Profiles are created only by an existing facility admin of the target facility.
+    // First-time clinic registration is performed by the Admin SDK, which bypasses rules.
+    function isValidAdminCreatedUser(userId) {
       let data = incoming();
       return data.keys().hasAll(['id', 'name', 'email', 'role', 'facilityName', 'facilityCode']) &&
         data.keys().hasOnly([
@@ -99,12 +111,12 @@ service cloud.firestore {
           'department', 'phone', 'permissions', 'createdAt', 'updatedAt'
         ]) &&
         data.id == userId &&
-        data.email == request.auth.token.email &&
-        // Block self-assignment of supervisory roles from client SDK
-        data.role in ['facility_admin', 'guest'] &&
+        isBoundedString(data.email, 3, 254) &&
+        isClinicProfileRole(data.role) &&
         isBoundedString(data.name, 1, 120) &&
         isBoundedString(data.facilityName, 1, 200) &&
         isBoundedString(data.facilityCode, 1, 80) &&
+        (!('facilityId' in data) || data.facilityId == data.facilityCode || isValidId(data.facilityId)) &&
         (!('facilityType' in data) || data.facilityType in ['private', 'public_faith']) &&
         (!('permissions' in data) || (data.permissions is list && data.permissions.size() <= 20));
     }
@@ -118,10 +130,25 @@ service cloud.firestore {
       incoming().role == existing().role &&
       incoming().email == existing().email &&
       incoming().facilityCode == existing().facilityCode &&
+      (!('facilityId' in existing()) || incoming().facilityId == existing().facilityId) &&
       (!('name' in incoming()) || isBoundedString(incoming().name, 1, 120)) &&
       (!('title' in incoming()) || isBoundedString(incoming().title, 1, 120)) &&
       (!('department' in incoming()) || (incoming().department is string && incoming().department.size() <= 160)) &&
       (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 24));
+    }
+
+    function isValidAdminUserUpdate() {
+      let changed = incoming().diff(existing()).affectedKeys();
+      return changed.hasOnly([
+        'name', 'title', 'department', 'phone', 'avatarMonogram', 'avatarColor',
+        'role', 'permissions', 'updatedAt'
+      ]) &&
+      incoming().id == existing().id &&
+      incoming().email == existing().email &&
+      incoming().facilityCode == existing().facilityCode &&
+      (!('facilityId' in existing()) || incoming().facilityId == existing().facilityId) &&
+      isClinicProfileRole(incoming().role) &&
+      (!('name' in incoming()) || isBoundedString(incoming().name, 1, 120));
     }
 
     function isValidFacility(facilityId) {
@@ -250,9 +277,14 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isEmailVerified() && (isOwner(userId) || isSupervisory());
       allow list: if isSupervisory();
-      allow create: if isEmailVerified() && isOwner(userId) && isValidUserCreate(userId);
-      allow update: if isEmailVerified() && isOwner(userId) && isValidUserSelfUpdate();
-      allow delete: if isEmailVerified() && isOwner(userId);
+      allow create: if isEmailVerified() &&
+        isValidAdminCreatedUser(userId) &&
+        isFacilityAdmin(profileFacilityId(incoming()));
+      allow update: if isEmailVerified() && (
+        (isOwner(userId) && isValidUserSelfUpdate()) ||
+        (isFacilityAdmin(profileFacilityId(existing())) && isValidAdminUserUpdate())
+      );
+      allow delete: if isEmailVerified() && isFacilityAdmin(profileFacilityId(existing()));
     }
 
     // Registered Hospital Facilities (Multi-Tenant Isolated)

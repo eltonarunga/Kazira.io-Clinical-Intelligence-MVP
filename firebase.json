@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "ai-studio-kaziraioclinicin-ed928fd1-5a41-4c48-ad3d-3be773cab9f4",
     "rules": "firestore.rules"
   },
   "emulators": {
