@@ -61,6 +61,7 @@ Rules changes must pass `npm run test:rules` and CI before any production deploy
 2. Deploy the reviewed rules:
    ```bash
    firebase deploy --only firestore:rules --project kazira-io
+   # firebase.json targets database ai-studio-kaziraioclinicin-ed928fd1-5a41-4c48-ad3d-3be773cab9f4
    ```
 3. Rollback: restore `firestore.rules.prod.bak` and redeploy those rules. If documents were written under the new schema, restore the export into a staging database first and compare before touching production data.
 

@@ -4,6 +4,13 @@ All notable changes to the Kazira.io project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.15.1] - 2026-12-29
+
+### Firestore Profile Lock and Named Database Deploy Target
+- **`firestore.rules`:** Verified users can no longer create their own profile or assign themselves a role or facility. Only an existing `facility_admin` of that facility may create or elevate clinic profiles. Self-updates cannot change `role`, `facilityCode`, or `facilityId`. First-time registration remains an Admin SDK path.
+- **`firebase.json`:** Rules deploys now target the named database `ai-studio-kaziraioclinicin-ed928fd1-5a41-4c48-ad3d-3be773cab9f4` instead of `(default)`.
+- **Tests:** Emulator coverage for self-escalation, cross-facility reads and writes, and the legitimate admin create/elevate flow.
+
 ## [2.15.0] - 2026-12-29
 
 ### Production Backend, Fail-Closed Auth, Gemini Service & Weekly Reports

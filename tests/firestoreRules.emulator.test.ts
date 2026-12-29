@@ -1,4 +1,4 @@
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,9 +8,41 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 
 const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST;
+
+const adminProfile = {
+  id: 'user-a',
+  name: 'Clinic Owner',
+  email: 'owner@example.test',
+  role: 'facility_admin',
+  facilityName: 'Demo Dental',
+  facilityCode: 'mfl-demo',
+  facilityId: 'mfl-demo',
+};
+
+const otherAdminProfile = {
+  id: 'user-b',
+  name: 'Other Owner',
+  email: 'other@example.test',
+  role: 'facility_admin',
+  facilityName: 'Other Dental',
+  facilityCode: 'mfl-other',
+  facilityId: 'mfl-other',
+};
+
+const demoDebt = {
+  id: 'DEBT-1',
+  patientRef: 'ANON-PAT-1',
+  procedureName: 'Scale and polish',
+  datePerformed: '2026-12-20',
+  gapType: 'Unbilled Procedure',
+  estimatedKes: 4500,
+  daysOutstanding: 3,
+  status: 'pending',
+  attribution: 'kazira_flagged',
+};
 
 describe('Firestore security rules emulator', { skip: !emulatorHost }, () => {
   let testEnv: RulesTestEnvironment;
@@ -26,6 +58,23 @@ describe('Firestore security rules emulator', { skip: !emulatorHost }, () => {
     });
   });
 
+  beforeEach(async () => {
+    await testEnv.clearFirestore();
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'users/user-a'), adminProfile);
+      await setDoc(doc(db, 'users/user-b'), otherAdminProfile);
+      await setDoc(doc(db, 'facilities/mfl-demo/debts/DEBT-1'), demoDebt);
+      await setDoc(doc(db, 'facilities/mfl-other/debts/DEBT-9'), {
+        ...demoDebt,
+        id: 'DEBT-9',
+        patientRef: 'ANON-PAT-9',
+        procedureName: 'Extraction',
+        estimatedKes: 6000,
+      });
+    });
+  });
+
   after(async () => {
     await testEnv?.cleanup();
   });
@@ -35,31 +84,37 @@ describe('Firestore security rules emulator', { skip: !emulatorHost }, () => {
     await assertFails(getDoc(doc(unauth.firestore(), 'facilities/mfl-demo/debts/DEBT-1')));
   });
 
-  it('allows a verified facility member to read their own tenant debts', async () => {
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      const db = context.firestore();
-      await setDoc(doc(db, 'users/user-a'), {
-        id: 'user-a',
-        name: 'Clinic Owner',
-        email: 'owner@example.test',
+  it('blocks a verified user from self-assigning facility_admin for any facility', async () => {
+    const attacker = testEnv.authenticatedContext('attacker', {
+      email: 'attacker@example.test',
+      email_verified: true,
+    });
+    await assertFails(
+      setDoc(doc(attacker.firestore(), 'users/attacker'), {
+        id: 'attacker',
+        name: 'Attacker',
+        email: 'attacker@example.test',
         role: 'facility_admin',
         facilityName: 'Demo Dental',
         facilityCode: 'mfl-demo',
         facilityId: 'mfl-demo',
-      });
-      await setDoc(doc(db, 'facilities/mfl-demo/debts/DEBT-1'), {
-        id: 'DEBT-1',
-        patientRef: 'ANON-PAT-1',
-        procedureName: 'Scale and polish',
-        datePerformed: '2026-12-20',
-        gapType: 'Unbilled Procedure',
-        estimatedKes: 4500,
-        daysOutstanding: 3,
-        status: 'pending',
-        attribution: 'kazira_flagged',
-      });
-    });
+      })
+    );
+    await assertFails(getDoc(doc(attacker.firestore(), 'facilities/mfl-demo/debts/DEBT-1')));
+  });
 
+  it('blocks a user from changing their own role or facilityId', async () => {
+    const owner = testEnv.authenticatedContext('user-a', {
+      email: 'owner@example.test',
+      email_verified: true,
+    });
+    await assertFails(updateDoc(doc(owner.firestore(), 'users/user-a'), { role: 'moh' }));
+    await assertFails(updateDoc(doc(owner.firestore(), 'users/user-a'), { facilityId: 'mfl-other' }));
+    await assertFails(updateDoc(doc(owner.firestore(), 'users/user-a'), { facilityCode: 'mfl-other' }));
+    await assertSucceeds(updateDoc(doc(owner.firestore(), 'users/user-a'), { name: 'Clinic Owner Updated' }));
+  });
+
+  it('allows a verified facility member to read their own tenant debts', async () => {
     const member = testEnv.authenticatedContext('user-a', {
       email: 'owner@example.test',
       email_verified: true,
@@ -67,36 +122,73 @@ describe('Firestore security rules emulator', { skip: !emulatorHost }, () => {
     await assertSucceeds(getDoc(doc(member.firestore(), 'facilities/mfl-demo/debts/DEBT-1')));
   });
 
-  it('blocks a member of clinic A from reading clinic B debts', async () => {
-    await testEnv.withSecurityRulesDisabled(async (context) => {
-      const db = context.firestore();
-      await setDoc(doc(db, 'users/user-b'), {
-        id: 'user-b',
-        name: 'Other Owner',
-        email: 'other@example.test',
-        role: 'facility_admin',
-        facilityName: 'Other Dental',
-        facilityCode: 'mfl-other',
-        facilityId: 'mfl-other',
-      });
-      await setDoc(doc(db, 'facilities/mfl-other/debts/DEBT-9'), {
-        id: 'DEBT-9',
-        patientRef: 'ANON-PAT-9',
-        procedureName: 'Extraction',
-        datePerformed: '2026-12-20',
-        gapType: 'Unbilled Procedure',
-        estimatedKes: 6000,
-        daysOutstanding: 2,
-        status: 'pending',
-        attribution: 'kazira_flagged',
-      });
-    });
-
+  it('blocks a member of clinic A from reading or writing clinic B debts', async () => {
     const outsider = testEnv.authenticatedContext('user-a', {
       email: 'owner@example.test',
       email_verified: true,
     });
     await assertFails(getDoc(doc(outsider.firestore(), 'facilities/mfl-other/debts/DEBT-9')));
+    await assertFails(
+      setDoc(doc(outsider.firestore(), 'facilities/mfl-other/debts/DEBT-X'), {
+        ...demoDebt,
+        id: 'DEBT-X',
+      })
+    );
+  });
+
+  it('lets an existing facility admin create a staff profile for their own facility only', async () => {
+    const admin = testEnv.authenticatedContext('user-a', {
+      email: 'owner@example.test',
+      email_verified: true,
+    });
+    await assertSucceeds(
+      setDoc(doc(admin.firestore(), 'users/user-c'), {
+        id: 'user-c',
+        name: 'Clinic Dentist',
+        email: 'dentist@example.test',
+        role: 'guest',
+        facilityName: 'Demo Dental',
+        facilityCode: 'mfl-demo',
+        facilityId: 'mfl-demo',
+      })
+    );
+    await assertFails(
+      setDoc(doc(admin.firestore(), 'users/user-d'), {
+        id: 'user-d',
+        name: 'Other Clinic Staff',
+        email: 'other-staff@example.test',
+        role: 'facility_admin',
+        facilityName: 'Other Dental',
+        facilityCode: 'mfl-other',
+        facilityId: 'mfl-other',
+      })
+    );
+  });
+
+  it('lets an existing facility admin elevate a profile in their facility', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'users/user-c'), {
+        id: 'user-c',
+        name: 'Clinic Dentist',
+        email: 'dentist@example.test',
+        role: 'guest',
+        facilityName: 'Demo Dental',
+        facilityCode: 'mfl-demo',
+        facilityId: 'mfl-demo',
+      });
+    });
+
+    const admin = testEnv.authenticatedContext('user-a', {
+      email: 'owner@example.test',
+      email_verified: true,
+    });
+    await assertSucceeds(updateDoc(doc(admin.firestore(), 'users/user-c'), { role: 'facility_admin' }));
+
+    const otherAdmin = testEnv.authenticatedContext('user-b', {
+      email: 'other@example.test',
+      email_verified: true,
+    });
+    await assertFails(updateDoc(doc(otherAdmin.firestore(), 'users/user-c'), { role: 'guest' }));
   });
 
   it('rejects patient documents that include a legal name field', async () => {
