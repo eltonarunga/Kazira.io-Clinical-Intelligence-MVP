@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { ReportOutput } from '../types';
+import { RecoveryLogEntry, ReportOutput } from '../types';
 import { auditReport, extractMetrics, generateNarrative } from './gemini';
 import { serverEnv } from './env';
 import { serverStore } from './store';
@@ -38,13 +38,27 @@ export function verifyCronSecret(provided: string | undefined): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function buildFacilityBriefing(facilityCode: string, isGuest: boolean): string {
-  const debts = serverStore.getDebts(isGuest, facilityCode);
-  const recovery = serverStore.getRecoveryEntries(isGuest, facilityCode);
-  const claims = serverStore.getClaims(isGuest, facilityCode);
+export function recoveryInWeek(entry: RecoveryLogEntry, weekId: string): boolean {
+  const raw = entry.date || entry.createdAt;
+  if (!raw) return false;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return isoWeekId(parsed) === weekId;
+}
+
+export function sumCollectedForWeek(entries: RecoveryLogEntry[], weekId: string): number {
+  return entries
+    .filter(entry => recoveryInWeek(entry, weekId))
+    .reduce((sum, entry) => sum + (entry.collectedKes || 0), 0);
+}
+
+async function buildFacilityBriefing(facilityCode: string, isGuest: boolean, weekId: string): Promise<string> {
+  const debts = await serverStore.getDebtsAsync(isGuest, facilityCode);
+  const recovery = await serverStore.getRecoveryEntriesAsync(isGuest, facilityCode);
+  const claims = await serverStore.getClaimsAsync(isGuest, facilityCode);
   const pending = debts.filter(d => d.status === 'pending');
   const unbilled = pending.reduce((sum, d) => sum + (d.estimatedKes || 0), 0);
-  const collected = recovery.reduce((sum, r) => sum + (r.collectedKes || 0), 0);
+  const collected = sumCollectedForWeek(recovery, weekId);
   const procedureLines = pending
     .slice(0, 12)
     .map(d => `- ${d.procedureName}: KES ${d.estimatedKes.toLocaleString()} (${d.patientRef})`)
@@ -52,6 +66,7 @@ function buildFacilityBriefing(facilityCode: string, isGuest: boolean): string {
 
   return [
     `Facility: ${facilityCode}`,
+    `Report week: ${weekId}`,
     `Unbilled procedures: ${pending.length}`,
     `revenue leakage: KES ${unbilled.toLocaleString()}`,
     `Revenue collected this week: KES ${collected.toLocaleString()}`,
@@ -68,12 +83,12 @@ async function generateFacilityWeeklyReport(
   force: boolean
 ): Promise<{ report: ReportOutput; status: 'generated' | 'skipped' }> {
   const reportId = weeklyReportId(facilityCode, weekId);
-  const existing = serverStore.findReportById(reportId, isGuest, facilityCode);
+  const existing = await serverStore.findReportByIdAsync(reportId, isGuest, facilityCode);
   if (existing && !force) {
     return { report: existing, status: 'skipped' };
   }
 
-  const briefing = buildFacilityBriefing(facilityCode, isGuest);
+  const briefing = await buildFacilityBriefing(facilityCode, isGuest, weekId);
   const narrative = await generateNarrative(briefing);
   const audit = await auditReport(briefing, narrative);
   const metrics = await extractMetrics(briefing);
@@ -102,7 +117,7 @@ export async function runWeeklyReportJob(options: {
 } = {}): Promise<WeeklyReportJobResult> {
   const weekId = options.weekId || isoWeekId();
   const force = Boolean(options.force);
-  const facilities = serverStore.listRegisteredFacilities();
+  const facilities = await serverStore.listRegisteredFacilitiesAsync();
   const results: WeeklyReportJobResult['facilities'] = [];
   let generated = 0;
   let skipped = 0;
@@ -112,7 +127,7 @@ export async function runWeeklyReportJob(options: {
     isGuest: false,
   }));
 
-  if (options.includeGuest || facilities.length === 0) {
+  if (options.includeGuest) {
     targets.push({ facilityCode: 'MFL #DEMO-01', isGuest: true });
   }
 

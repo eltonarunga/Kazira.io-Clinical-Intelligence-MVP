@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Production Backend, Fail-Closed Auth, Gemini Service & Weekly Reports
 - **Session signing (`server/env.ts`):** `AUTH_SECRET` is required from the environment (32+ characters). The server fails closed if it is missing. Secrets are never written to disk. An older signing secret existed in git history at `data/.session_secret` and must be rotated.
 - **Gemini service (`server/gemini.ts`):** Central server-side client with model config, timeouts, retries, usage logging, and prompt minimization. The dual-model audit loop is unchanged. Clinical skills now call this module instead of the SDK directly.
-- **Weekly reports (`server/weeklyReports.ts`, `POST /api/jobs/weekly-reports`):** Idempotent Cloud Scheduler job keyed by facility and ISO week, authenticated with `CRON_SECRET`.
+- **Weekly reports (`server/weeklyReports.ts`, `POST /api/jobs/weekly-reports`):** Idempotent Cloud Scheduler job keyed by facility and ISO week, authenticated with `CRON_SECRET`. The job hydrates facilities, ledgers, recoveries, and prior reports from Firestore so a fresh Cloud Run instance still reports real clinics.
 - **Deploy path:** Added `Dockerfile` and `docs/DEPLOY.md` for Google Cloud Run. Static Vercel hosting still cannot run `/api/*`.
 - **Data model:** Documented Firestore collections in `docs/ARCHITECTURE.md`, added de-identified `/patients/{patientRef}` rules, synthetic seed script, and emulator rule tests.
 - **Dependencies:** Overrode `@grpc/grpc-js` to `1.14.7` to clear the remaining high-severity Firebase client advisory without a breaking Firebase downgrade.
