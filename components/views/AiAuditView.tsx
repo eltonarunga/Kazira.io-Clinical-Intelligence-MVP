@@ -962,7 +962,7 @@ During the Week 11 auditing cycle, Kazira Clinical Intelligence evaluated all in
               {activeSubTab === 'raw' && (
                 <pre className="p-space-base rounded bg-surface-container-lowest text-on-surface font-label-mono text-[11px] overflow-x-auto border border-outline-variant/30">
                   {JSON.stringify({
-                    engine: 'Gemini for Healthcare Agent + Dual-Loop Verifier',
+                    engine: 'Kazira clinical skills + Dual-Loop Verifier',
                     facility: activeProfile?.facilityName || 'Unassigned Facility',
                     mflCode: activeProfile?.facilityCode || 'UNASSIGNED',
                     kdpaCompliance: {

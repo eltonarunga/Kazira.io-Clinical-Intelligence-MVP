@@ -12,6 +12,7 @@
 - [x] Strict multi-tenant backend built for data isolation (`firestore.rules`, `server/security.ts`, token-only `requireAuth`).
 - [x] Authoritative user identity binding via Firebase ID token verification and Firestore profile lookup.
 - [x] Production `AUTH_SECRET` cryptographic signing guard with fatal startup enforcement.
+- [x] Cloud Run deploy path, fail-closed `AUTH_SECRET`, Gemini service hardening, and idempotent weekly reports.
 - [x] Automated pseudonymisation pipeline before data hits the DB (KDPA 2019 SHA-256 HMAC).
 - [x] Deterministic procedural billing reconciliation engine & unit test suite (`npm test`).
 - [x] Swahili translations completed for critical user flows (`utils/translations.ts`).

@@ -164,12 +164,12 @@ describe('Centralized Server Environment Configuration', () => {
     }
   });
 
-  it('uses stable in-memory signing secret fallback and never leaks secrets in diagnostics', () => {
-    const first = resolveSessionSecret({}, false);
-    const second = resolveSessionSecret({}, false);
-    assert.equal(first.source, 'ephemeral');
+  it('uses a process-local test signing secret and never leaks secrets in diagnostics', () => {
+    const first = resolveSessionSecret({ NODE_ENV: 'test' }, false);
+    const second = resolveSessionSecret({ NODE_ENV: 'test' }, false);
+    assert.equal(first.source, 'test');
     assert.equal(first.secret, second.secret);
-    assert.ok(first.secret.length >= 64);
+    assert.ok(first.secret.length >= 32);
 
     const fakeAuth = 'super-secret-signing-value-1234567890abcdef';
     const fakeDhis2 = 'dhis2-secret-token-xyz987';
@@ -186,6 +186,7 @@ describe('Centralized Server Environment Configuration', () => {
     });
 
     assert.equal(cfg.session.source, 'env');
+    assert.equal(cfg.cron.isConfigured, false);
     assert.equal(cfg.dhis2.isConfigured, true);
     assert.equal(cfg.fhir.isConfigured, true);
     assert.equal(cfg.sms.isConfigured, true);

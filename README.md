@@ -6,7 +6,7 @@
 [![AI Engine](https://img.shields.io/badge/AI%20Engine-Google%20Gemini%20%7C%203.8%20%26%202.5-4285f4.svg)](#clinical-workflow-skills-architecture)
 [![Compliance](https://img.shields.io/badge/Compliance-KDPA%202019%20%7C%20DPIA%20In%20Progress-amber.svg)](#data-protection--privacy-kdpa-2019)
 [![Interoperability](https://img.shields.io/badge/Interoperability-HL7%20FHIR%20R4%20%7C%20DHIS2%20%7C%20SMART-orange.svg)](#kenyan-health-system-interoperability)
-[![Tests](https://img.shields.io/badge/Tests-46%20Passing%20(100%25)-emerald.svg)](#verification--quality-assurance)
+[![Tests](https://img.shields.io/badge/Tests-Automated%20Suite-emerald.svg)](#verification--quality-assurance)
 
 ---
 
@@ -70,7 +70,7 @@ Kazira runs as a full-stack Express + Vite application with strict separation be
 │  ├── /api/facility/members    ──► Multi-user facility team & RBAC management (CRUD)           │
 │  ├── /api/auth/verify-session ──► Cryptographic HMAC SHA-256 v2 session verification          │
 │  ├── /api/reconcile/billing   ──► Deterministic procedure vs invoice algorithmic engine       │
-│  ├── /api/ai/healthcare-skills──► Gemini for Healthcare Agent (5 skills, multi-step traces)   │
+│  ├── /api/ai/healthcare-skills──► Kazira clinical skills (5 skills, multi-step traces)        │
 │  ├── /api/ai/narrative        ──► Calls Gemini Flash (Synthesizes executive clinical data)    │
 │  ├── /api/ai/audit            ──► Calls Gemini Flash/Pro (Audits calculations & parity)       │
 │  ├── /api/ai/extract-metrics  ──► Calls Gemini Flash (Extracts structured JSON schema)        │
@@ -81,6 +81,7 @@ Kazira runs as a full-stack Express + Vite application with strict separation be
 │  ├── /api/dhis2/sync          ──► MoH DHIS2 aggregate claims submission gateway              │
 │  ├── /api/fhir/encounters     ──► HL7 FHIR R4 Bundle sync (KenyaEMR / OpenMRS)                │
 │  ├── /api/sms/send            ──► Africa's Talking SMS dispatcher (+254 Kenyan numbers)       │
+│  ├── /api/jobs/weekly-reports ──► Idempotent Cloud Scheduler weekly report job                 │
 │  └── /api/system/status       ──► Real-time full-stack health & KDPA compliance telemetry     │
 └───────────────────────┬───────────────────────────────────────────────┬───────────────────────┘
                         │                                               │
@@ -149,7 +150,7 @@ Kazira models its structured clinical skills on preview multi-step healthcare ag
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                           Gemini for Healthcare Agent Orchestration                            │
+│                           Kazira Clinical Skills Orchestration                                 │
 ├────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                │
 │   1. Skills for Healthcare Work               2. Connectors to Unified Context                 │
@@ -264,8 +265,8 @@ This repository has evolved from initial planning notes. The table below documen
 | **Core Stack** | Next.js 14, Prisma, PostgreSQL | **Vite + React 19 + Express 5 + Firebase Firestore** (PostgreSQL / Cloud SQL remains on the enterprise roadmap). |
 | **AI Scope** | No autonomous agents | **Deterministic math engine** first, plus a dual-model audit pass and **5 human-gated clinical workflow skills** (zero autonomous ledger writes). |
 | **Positioning** | Private dental clinics (Nairobi) | **Dual-path:** private clinics/hospitals (revenue leakage & unbilled gaps) **and** public/faith-based facilities (SHA claims, KenyaEMR FHIR R4, MoH DHIS2). |
-| **Weekly Reports** | Automated scheduled weekly job | **On-demand** executive narrative & audit report generation today; scheduled cron delivery is on the roadmap. |
-| **Hosting** | Static SPA rewrite | **Full-stack Node.js server** (`npm run build && npm start` → `dist/server.cjs`, e.g., Google Cloud Run). Static-only Vercel SPA hosting does not run `/api/*`. |
+| **Weekly Reports** | Automated scheduled weekly job | **Implemented:** `POST /api/jobs/weekly-reports` is idempotent per facility and ISO week. Trigger it with Cloud Scheduler. |
+| **Hosting** | Static SPA rewrite | **Full-stack Node.js server** on Google Cloud Run (`Dockerfile`, `docs/DEPLOY.md`). Static-only Vercel SPA hosting does not run `/api/*`. |
 
 ---
 
@@ -293,8 +294,11 @@ This repository has evolved from initial planning notes. The table below documen
    ```bash
    cp .env.example .env.local
    ```
-   All server variables are loaded automatically on startup with strict validation (`server/env.ts`) in standard precedence order: **host runtime environment > `.env.local` > `.env`**. Session signing keys default to an ephemeral in-memory 256-bit key in development (or set `AUTH_SECRET` in multi-instance production hosts; never written to disk). Private credentials stay strictly on the server—only `VITE_*` variables are exposed to the browser (`utils/env.ts`):
+   All server variables are loaded automatically on startup with strict validation (`server/env.ts`) in standard precedence order: **host runtime environment > `.env.local` > `.env`**. `AUTH_SECRET` is required from the environment (32+ characters). The server refuses to start without it. Private credentials stay strictly on the server—only `VITE_*` variables are exposed to the browser (`utils/env.ts`):
    ```env
+   # Required session signing secret. Generate with: openssl rand -hex 32
+   AUTH_SECRET=
+
    # Gemini API Key (Server-side only — configure via Settings > Secrets or .env.local)
    GEMINI_API_KEY=
 
@@ -328,7 +332,7 @@ This repository has evolved from initial planning notes. The table below documen
    npm run start
    ```
 
-> **Deployment Note (Cloud Run vs. Vercel):** Because `/api/*` routes run inside the bundled Express 5 server (`dist/server.cjs`), deploy Kazira to a Node.js container host such as **Google Cloud Run** (honors `PORT` automatically). Always set a strong `AUTH_SECRET` environment variable in production hosts (`AUTH_SECRET` is never written to disk). `vercel.json` explicitly excludes `/api/*` from the SPA `index.html` rewrite so missing backend routes fail loudly rather than returning HTML.
+> **Deployment Note (Cloud Run vs. Vercel):** Because `/api/*` routes run inside the bundled Express 5 server (`dist/server.cjs`), deploy Kazira to **Google Cloud Run** using the included `Dockerfile` (see `docs/DEPLOY.md`). Always set `AUTH_SECRET`, `CRON_SECRET`, and `GEMINI_API_KEY` from Secret Manager. If an older signing secret was ever committed as `data/.session_secret`, rotate `AUTH_SECRET` before go-live. `vercel.json` explicitly excludes `/api/*` from the SPA `index.html` rewrite so missing backend routes fail loudly rather than returning HTML.
 
 ---
 
@@ -339,6 +343,7 @@ All protected endpoints require an `Authorization: Bearer <sessionToken>` header
 | Route | Method | Access Level | Description |
 |---|---|---|---|
 | `/api/health` | `GET` | Public | Basic server health check, uptime, and Gemini readiness |
+| `/api/jobs/weekly-reports` | `POST` | `CRON_SECRET` | Idempotent weekly report generation for registered facilities |
 | `/api/system/status` | `GET` | Authenticated / Guest | Real-time full-stack telemetry, KDPA 2019 compliance, and store counts |
 | `/api/auth/login` | `POST` | Public | Validates Firebase ID token & issues tenant-bound cryptographic session token |
 | `/api/auth/register` | `POST` | Verified Firebase ID Token | Registers a new hospital facility (`facility_admin` role only) |
@@ -374,6 +379,9 @@ Run code verification and test suite:
 ```bash
 # Execute deterministic missed billing and reconciliation test suite
 npm test
+
+# Firestore security rules against the local emulator
+npm run test:rules
 
 # Type check and lint codebase
 npm run lint

@@ -55,6 +55,7 @@ before(async () => {
       NODE_ENV: 'production',
       PORT: String(port),
       AUTH_SECRET: crypto.randomBytes(32).toString('hex'),
+      CRON_SECRET: 'test-cron-secret-value-32chars!!',
       KAZIRA_DATA_DIR: tempDir,
       GEMINI_API_KEY: '',
     },
@@ -96,7 +97,7 @@ describe('Express API Integration & Security Middleware', () => {
 
     const body = (await res.json()) as { status: string; version: string };
     assert.equal(body.status, 'ok');
-    assert.equal(body.version, '2.14.0');
+    assert.equal(body.version, '2.15.0');
   });
 
   it('returns structured JSON 404 for unknown /api/* routes', async () => {
@@ -215,5 +216,36 @@ describe('Express API Integration & Security Middleware', () => {
       body: JSON.stringify({ items: tooManyItems }),
     });
     assert.equal(batchRes.status, 400);
+  });
+
+  it('runs the weekly report job idempotently when CRON_SECRET is valid', async () => {
+    const unauthorized = await fetch(`${baseUrl}/api/jobs/weekly-reports`, { method: 'POST' });
+    assert.equal(unauthorized.status, 401);
+
+    const first = await fetch(`${baseUrl}/api/jobs/weekly-reports`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Cron-Secret': 'test-cron-secret-value-32chars!!',
+      },
+      body: JSON.stringify({ includeGuest: true, weekId: '2026-W52' }),
+    });
+    assert.equal(first.status, 200);
+    const firstBody = (await first.json()) as { generated: number; skipped: number; weekId: string };
+    assert.equal(firstBody.weekId, '2026-W52');
+    assert.ok(firstBody.generated >= 1);
+
+    const second = await fetch(`${baseUrl}/api/jobs/weekly-reports`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Cron-Secret': 'test-cron-secret-value-32chars!!',
+      },
+      body: JSON.stringify({ includeGuest: true, weekId: '2026-W52' }),
+    });
+    assert.equal(second.status, 200);
+    const secondBody = (await second.json()) as { generated: number; skipped: number };
+    assert.equal(secondBody.generated, 0);
+    assert.ok(secondBody.skipped >= 1);
   });
 });

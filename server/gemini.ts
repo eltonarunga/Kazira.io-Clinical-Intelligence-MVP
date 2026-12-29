@@ -1,11 +1,47 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { MetricSummary } from '../types';
 import { NARRATIVE_AGENT_SYSTEM_PROMPT, AUDIT_AGENT_SYSTEM_PROMPT, METRIC_EXTRACTION_SYSTEM_PROMPT } from '../constants';
-import { getGeminiApiKey } from './env';
+import { processClinicData } from '../utils/dataPipeline';
+import { getGeminiApiKey, serverEnv } from './env';
+
+const MAX_PROMPT_CHARS = 24_000;
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey: string | null = null;
 const invalidKeys = new Set<string>();
+
+export interface GeminiUsageLog {
+  purpose: string;
+  model: string;
+  attempt: number;
+  latencyMs: number;
+  promptChars: number;
+  outputChars: number;
+  promptTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  ok: boolean;
+  errorCode?: string;
+}
+
+export interface GeminiGenerateOptions {
+  purpose: string;
+  contents: string;
+  systemInstruction?: string;
+  model?: string;
+  temperature?: number;
+  responseMimeType?: string;
+  responseSchema?: unknown;
+}
+
+export function getGeminiModelConfig() {
+  return {
+    narrativeModel: serverEnv.gemini.narrativeModel,
+    auditModel: serverEnv.gemini.auditModel,
+    timeoutMs: serverEnv.gemini.timeoutMs,
+    maxRetries: serverEnv.gemini.maxRetries,
+  };
+}
 
 export function isGeminiActive(): boolean {
   const key = getGeminiApiKey();
@@ -28,9 +64,9 @@ export function getGeminiClient(): GoogleGenAI | null {
       apiKey: key,
       httpOptions: {
         headers: {
-          'User-Agent': 'aistudio-build',
-        }
-      }
+          'User-Agent': 'kazira-clinical-intelligence',
+        },
+      },
     });
     return cachedClient;
   } catch {
@@ -56,18 +92,105 @@ export function markGeminiKeyInvalidIfAuthError(err: unknown): void {
   }
 }
 
-async function safeGeminiCall<T>(
-  fn: (ai: GoogleGenAI) => Promise<T>
-): Promise<T | null> {
+export function minimizePromptPhi(raw: string): string {
+  const minimized = processClinicData(raw || '');
+  if (minimized.length <= MAX_PROMPT_CHARS) return minimized;
+  return `${minimized.slice(0, MAX_PROMPT_CHARS)}\n[truncated for prompt size]`;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableGeminiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /timeout|ETIMEDOUT|ECONNRESET|429|RESOURCE_EXHAUSTED|UNAVAILABLE|503|500|502|504/i.test(msg);
+}
+
+function logGeminiUsage(entry: GeminiUsageLog): void {
+  console.log(JSON.stringify({ type: 'gemini_usage', ...entry }));
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function generateGeminiContent(
+  options: GeminiGenerateOptions
+): Promise<{ text: string; usage?: GeminiUsageLog } | null> {
   const ai = getGeminiClient();
   if (!ai) return null;
 
-  try {
-    return await fn(ai);
-  } catch (err: unknown) {
-    markGeminiKeyInvalidIfAuthError(err);
-    return null;
+  const model = options.model || serverEnv.gemini.narrativeModel;
+  const contents = minimizePromptPhi(options.contents);
+  const maxAttempts = serverEnv.gemini.maxRetries + 1;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const started = Date.now();
+    try {
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction: options.systemInstruction,
+            temperature: options.temperature ?? 0.1,
+            responseMimeType: options.responseMimeType,
+            responseSchema: options.responseSchema as any,
+          },
+        }),
+        serverEnv.gemini.timeoutMs,
+        options.purpose
+      );
+
+      const text = response?.text || '';
+      const usageMeta = (response as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } }).usageMetadata;
+      const usage: GeminiUsageLog = {
+        purpose: options.purpose,
+        model,
+        attempt,
+        latencyMs: Date.now() - started,
+        promptChars: contents.length,
+        outputChars: text.length,
+        promptTokens: usageMeta?.promptTokenCount,
+        outputTokens: usageMeta?.candidatesTokenCount,
+        totalTokens: usageMeta?.totalTokenCount,
+        ok: Boolean(text),
+      };
+      logGeminiUsage(usage);
+      if (text) return { text, usage };
+      return null;
+    } catch (err: unknown) {
+      markGeminiKeyInvalidIfAuthError(err);
+      const retryable = isRetryableGeminiError(err) && attempt < maxAttempts;
+      logGeminiUsage({
+        purpose: options.purpose,
+        model,
+        attempt,
+        latencyMs: Date.now() - started,
+        promptChars: contents.length,
+        outputChars: 0,
+        ok: false,
+        errorCode: err instanceof Error ? err.name : 'GeminiError',
+      });
+      if (!retryable) {
+        return null;
+      }
+      await sleep(250 * attempt);
+    }
   }
+
+  return null;
 }
 
 // Deterministic Metric Extraction Engine
@@ -243,16 +366,13 @@ function auditReportDeterministically(data: string, narrative: string): string {
 
 export async function generateNarrative(data: string): Promise<string> {
   if (isGeminiActive()) {
-    const response = await safeGeminiCall((ai) =>
-      ai.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: `Analyze the following clinic data and generate an executive summary report. Use Markdown formatting. Data:\n\n${data}`,
-        config: {
-          systemInstruction: NARRATIVE_AGENT_SYSTEM_PROMPT,
-          temperature: 0.1,
-        }
-      })
-    );
+    const response = await generateGeminiContent({
+      purpose: 'narrative',
+      model: serverEnv.gemini.narrativeModel,
+      contents: `Analyze the following clinic data and generate an executive summary report. Use Markdown formatting. Data:\n\n${data}`,
+      systemInstruction: NARRATIVE_AGENT_SYSTEM_PROMPT,
+      temperature: 0.1,
+    });
     if (response?.text) {
       return response.text;
     }
@@ -263,16 +383,13 @@ export async function generateNarrative(data: string): Promise<string> {
 
 export async function auditReport(data: string, narrative: string): Promise<string> {
   if (isGeminiActive()) {
-    const response = await safeGeminiCall((ai) =>
-      ai.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: `Audit the following narrative report against the raw data. Verify math and logic. Report any discrepancies or confirm accuracy.\n\nRaw Data:\n${data}\n\nNarrative:\n${narrative}`,
-        config: {
-          systemInstruction: AUDIT_AGENT_SYSTEM_PROMPT,
-          temperature: 0.1,
-        }
-      })
-    );
+    const response = await generateGeminiContent({
+      purpose: 'audit',
+      model: serverEnv.gemini.auditModel,
+      contents: `Audit the following narrative report against the raw data. Verify math and logic. Report any discrepancies or confirm accuracy.\n\nRaw Data:\n${data}\n\nNarrative:\n${narrative}`,
+      systemInstruction: AUDIT_AGENT_SYSTEM_PROMPT,
+      temperature: 0.1,
+    });
     if (response?.text) {
       return response.text;
     }
@@ -283,50 +400,47 @@ export async function auditReport(data: string, narrative: string): Promise<stri
 
 export async function extractMetrics(data: string): Promise<MetricSummary> {
   if (isGeminiActive()) {
-    const response = await safeGeminiCall((ai) =>
-      ai.models.generateContent({
-        model: 'gemini-3.8-flash',
-        contents: `Extract key metrics from the following clinic data. Data:\n\n${data}`,
-        config: {
-          systemInstruction: METRIC_EXTRACTION_SYSTEM_PROMPT,
-          responseMimeType: 'application/json',
-          temperature: 0.1,
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              revenueThisWeek: { type: Type.NUMBER },
-              revenueLastWeek: { type: Type.NUMBER },
-              utilization: { type: Type.NUMBER },
-              cancellations: { type: Type.NUMBER },
-              unbilledRevenueKes: { type: Type.NUMBER },
-              shaReimbursementPendingKes: { type: Type.NUMBER },
-              shaClaimVolume: { type: Type.NUMBER },
-              procedureMix: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    name: { type: Type.STRING },
-                    value: { type: Type.NUMBER }
-                  }
-                }
-              },
-              practitionerPerformance: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    name: { type: Type.STRING },
-                    patients: { type: Type.NUMBER }
-                  }
-                }
+    const response = await generateGeminiContent({
+      purpose: 'extract-metrics',
+      model: serverEnv.gemini.narrativeModel,
+      contents: `Extract key metrics from the following clinic data. Data:\n\n${data}`,
+      systemInstruction: METRIC_EXTRACTION_SYSTEM_PROMPT,
+      responseMimeType: 'application/json',
+      temperature: 0.1,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          revenueThisWeek: { type: Type.NUMBER },
+          revenueLastWeek: { type: Type.NUMBER },
+          utilization: { type: Type.NUMBER },
+          cancellations: { type: Type.NUMBER },
+          unbilledRevenueKes: { type: Type.NUMBER },
+          shaReimbursementPendingKes: { type: Type.NUMBER },
+          shaClaimVolume: { type: Type.NUMBER },
+          procedureMix: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING },
+                value: { type: Type.NUMBER }
               }
-            },
-            required: ['revenueThisWeek', 'revenueLastWeek', 'utilization', 'cancellations', 'procedureMix', 'practitionerPerformance']
+            }
+          },
+          practitionerPerformance: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING },
+                patients: { type: Type.NUMBER }
+              }
+            }
           }
-        }
-      })
-    );
+        },
+        required: ['revenueThisWeek', 'revenueLastWeek', 'utilization', 'cancellations', 'procedureMix', 'practitionerPerformance']
+      }
+    });
 
     if (response?.text) {
       try {

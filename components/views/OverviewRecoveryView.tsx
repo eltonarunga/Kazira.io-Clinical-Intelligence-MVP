@@ -223,7 +223,7 @@ export const OverviewRecoveryView: React.FC<OverviewRecoveryViewProps> = ({
           <div>
             <div className="flex items-center gap-2">
               <span className="font-head text-xs sm:text-sm font-bold text-on-surface">
-                Gemini for Healthcare Agent Active
+                Clinical Skills Assistant Active
               </span>
               <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-[#005235] text-white uppercase">
                 Preview

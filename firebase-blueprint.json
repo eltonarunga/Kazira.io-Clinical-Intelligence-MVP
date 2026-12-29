@@ -74,6 +74,18 @@
       },
       "required": ["id", "facilityId", "facilityCode", "email", "name", "role", "status", "invitedBy"]
     },
+    "PatientToken": {
+      "title": "PatientToken",
+      "description": "Minimum-necessary de-identified patient handle for a facility tenant",
+      "type": "object",
+      "properties": {
+        "patientRef": { "type": "string", "description": "SHA-256 pseudonym, never a legal name or national ID" },
+        "lastEncounterDate": { "type": "string" },
+        "encounterCount": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["patientRef"]
+    },
     "DebtItem": {
       "title": "DebtItem",
       "description": "Unbilled clinical procedure or outstanding patient receivable record",
@@ -223,6 +235,10 @@
     "/facilities/{facilityId}/members/{memberId}": {
       "schema": "FacilityMember",
       "description": "Facility team members and RBAC assignments"
+    },
+    "/facilities/{facilityId}/patients/{patientRef}": {
+      "schema": "PatientToken",
+      "description": "De-identified patient tokens only; no names, national IDs, or contacts"
     },
     "/facilities/{facilityId}/debts/{debtId}": {
       "schema": "DebtItem",

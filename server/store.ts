@@ -720,6 +720,42 @@ export class Store {
     return [...this.getStore(isGuest, facilityId).reports];
   }
 
+  public async getReportsAsync(isGuest = true, facilityId?: string): Promise<ReportOutput[]> {
+    const store = this.getStore(isGuest, facilityId);
+    if (isGuest || !facilityId) {
+      return [...store.reports];
+    }
+
+    if (this.canSyncFirestore) {
+      try {
+        const cleanFac = normalizeFacilityId(facilityId);
+        const snap = await adminDb.collection('facilities').doc(cleanFac).collection('reports').limit(50).get();
+        if (!snap.empty) {
+          const firestoreItems: ReportOutput[] = [];
+          snap.forEach(docSnap => {
+            firestoreItems.push({ id: docSnap.id, ...docSnap.data() } as ReportOutput);
+          });
+          firestoreItems.sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
+          store.reports = firestoreItems;
+          this.saveToDisk();
+          return firestoreItems;
+        }
+      } catch (e: any) {
+        logFirestoreWriteError('getReportsAsync', e);
+      }
+    }
+
+    return [...store.reports];
+  }
+
+  public findReportById(reportId: string, isGuest = true, facilityId?: string): ReportOutput | null {
+    return this.getStore(isGuest, facilityId).reports.find(r => r.id === reportId) || null;
+  }
+
+  public listRegisteredFacilities(): FacilityRegistryRecord[] {
+    return [...this.facilityRegistry.values()];
+  }
+
   public saveReport(report: ReportOutput, isGuest = true, facilityId?: string, actor?: AuditActor): ReportOutput {
     const store = this.getStore(isGuest, facilityId);
     const saved: ReportOutput = {
@@ -727,7 +763,12 @@ export class Store {
       id: report.id || `RPT-${Date.now()}`,
       createdBy: actor?.userId || report.createdBy || 'system',
     };
-    store.reports = [saved, ...store.reports.slice(0, 49)];
+    const existingIdx = store.reports.findIndex(r => r.id === saved.id);
+    if (existingIdx >= 0) {
+      store.reports[existingIdx] = saved;
+    } else {
+      store.reports = [saved, ...store.reports.slice(0, 49)];
+    }
     this.logAudit(
       {
         id: `AUDIT-${Date.now()}`,
@@ -747,6 +788,18 @@ export class Store {
       facilityId
     );
     this.saveToDisk();
+
+    if (!isGuest && facilityId && this.canSyncFirestore && saved.id) {
+      const cleanFac = normalizeFacilityId(facilityId);
+      adminDb
+        .collection('facilities')
+        .doc(cleanFac)
+        .collection('reports')
+        .doc(saved.id)
+        .set(saved, { merge: true })
+        .catch(err => logFirestoreWriteError('saveReport', err));
+    }
+
     return saved;
   }
 
