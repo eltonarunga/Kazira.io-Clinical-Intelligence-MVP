@@ -58,6 +58,6 @@ Kazira Clinical Intelligence is an audited, mission-critical financial analytics
 - **Cross-Screen Ergonomics:** Fully optimized for mobile (360px–480px), tablet, laptop, and ultrawide displays with accessible touch targets ($\ge 44\text{px}$) and touch-scrollable tables.
 
 ## 5. Automated Verification & Quality Assurance
-- **Deterministic Unit Test Suite:** `npm test` runs 13 comprehensive unit tests covering deterministic billing reconciliation (8 tests) and Gemini for Healthcare Agent skills execution, citations, and copay calculations (5 tests) with 100% pass rate.
+- **Deterministic Unit Test Suite:** `npm test` covers billing reconciliation, clinical skills, auth, tenant isolation, env fail-closed startup, weekly report idempotency, and API integration. `npm run test:rules` runs Firestore emulator rule tests.
 - **Static Type Checking:** `npm run lint` (`tsc --noEmit`) validates strict TypeScript typing with zero errors.
 - **Production Build Compilation:** `npm run build` bundles React SPA and Node.js server with dynamic port binding support.

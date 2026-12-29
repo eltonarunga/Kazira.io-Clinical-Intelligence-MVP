@@ -1,6 +1,10 @@
 # Kazira Clinical Intelligence - Task Tracker
 
 ## High Priority
+- [x] **Production Backend, Database & Weekly Reports (v2.15.0):**
+  - Required `AUTH_SECRET` from env with fail-closed startup; documented rotation of the historical `data/.session_secret`.
+  - Centralized Gemini calls with retries, timeouts, usage logs, and PHI minimization.
+  - Added Cloud Run `Dockerfile`, idempotent weekly report job, Firestore patient-token rules, synthetic seed, and architecture docs.
 - [x] **Multi-User Architecture, Backend Hardening & Database Security (v2.14.0):**
   - Created `utils/validation.ts` (canonical `normalizeFacilityId`, strict validators for debts, claims, recovery logs, baseline config, profile edits, team members, and pagination) and updated `types.ts` with `FacilityMember` RBAC and concurrency/audit fields.
   - Upgraded `server/security.ts` (base64url JSON v2 HMAC tokens, prototype-pollution stripping, `X-Request-Id`), `server/firebaseAdmin.ts` (removed cross-tenant default fallback, added `/supervisors/{uid}` lookup and timeouts), and `server/store.ts` (`Map`-based stores, atomic writes, conflict-safe facility registration, fixed multi-user overwrite bug, team RBAC with last-admin protection, optimistic concurrency, deduplication, pagination, actor-attributed audit logs).
@@ -299,6 +303,6 @@
 - [x] **Meta Tags & Agent Framing:** Updated `index.html` meta description for private & public Kenyan facilities, and aligned `AGENTS.md` with no autonomous agents/complexity theatre principles. (Completed)
 
 ## Future Roadmap / Phase 2
-- [ ] **Scheduled Weekly Executive Report Job:** Add an automated weekly cron/scheduler (Cloud Scheduler → backend job) to compile and dispatch weekly narrative and audited recovery briefings automatically (currently generated on demand).
+- [x] **Scheduled Weekly Executive Report Job:** `POST /api/jobs/weekly-reports` compiles idempotent weekly narrative and audited recovery briefings. Cloud Scheduler wiring is documented in `docs/DEPLOY.md` and still needs owner credentials.
 - [ ] **Encrypted Database Storage:** Migrate local report history to PostgreSQL / Cloud SQL encrypted cloud persistence.
 - [ ] **Offline PWA Worker:** Service worker caching for low-connectivity rural health centers.

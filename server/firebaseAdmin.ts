@@ -17,6 +17,16 @@ export const adminDb: Firestore = getFirestore(app, databaseId);
 // Track whether backend service account has IAM credentials on the Firestore database
 export let isFirestoreAdminAvailable: boolean = true;
 
+export function hasFirestoreAdminCredentials(): boolean {
+  return Boolean(
+    process.env.FIRESTORE_EMULATOR_HOST ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+      process.env.K_SERVICE ||
+      process.env.FUNCTION_NAME ||
+      process.env.FUNCTION_TARGET
+  );
+}
+
 function decodeFirestoreValue(val: any): any {
   if (!val || typeof val !== 'object') return val;
   if ('stringValue' in val) return val.stringValue;

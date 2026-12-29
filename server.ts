@@ -2,7 +2,8 @@ import { serverEnv, getEnvDiagnostics, logStartupEnvSummary } from './server/env
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { generateNarrative, auditReport, extractMetrics, isGeminiActive } from './server/gemini';
+import { generateNarrative, auditReport, extractMetrics, isGeminiActive, getGeminiModelConfig } from './server/gemini';
+import { runWeeklyReportJob, verifyCronSecret } from './server/weeklyReports';
 import { serverStore, ConflictError, paginateItems } from './server/store';
 import { processDHIS2Sync, fetchFHIRClinicalEncounters, sendSMSAlert } from './server/integrations';
 import {
@@ -647,13 +648,20 @@ async function startServer() {
   // ==========================================
   app.get('/api/health', (_req: Request, res: Response) => {
     const diag = getEnvDiagnostics();
+    const models = getGeminiModelConfig();
     res.json({
       status: 'ok',
       service: 'kazira-clinical-intelligence-backend',
-      version: '2.14.0',
+      version: '2.15.0',
       uptimeSeconds: Math.floor(process.uptime()),
       environment: diag.nodeEnv,
       isGeminiActive: isGeminiActive(),
+      sessionSecretMode: diag.sessionSecretMode,
+      cronConfigured: diag.cronConfigured,
+      models: {
+        narrative: models.narrativeModel,
+        audit: models.auditModel,
+      },
       timestamp: new Date().toISOString(),
     });
   });
@@ -667,7 +675,7 @@ async function startServer() {
 
     res.json({
       status: 'healthy',
-      version: '2.14.0',
+      version: '2.15.0',
       uptime: Math.floor(process.uptime()),
       tenant: {
         isGuest,
@@ -682,8 +690,8 @@ async function startServer() {
       },
       aiEngine: {
         provider: 'Google Gemini 3.8',
-        narrativeModel: 'gemini-3.8-flash',
-        auditModel: 'gemini-3.8-flash',
+        narrativeModel: getGeminiModelConfig().narrativeModel,
+        auditModel: getGeminiModelConfig().auditModel,
         isConfigured: diag.geminiConfigured,
         mode: isGeminiActive() ? 'live_api' : 'deterministic_clinical',
       },
@@ -1315,18 +1323,22 @@ async function startServer() {
   // ==========================================
   // REPORTS & AUDIT LOGS ENDPOINTS
   // ==========================================
-  app.get('/api/reports', tenantReadAuth, (req: Request, res: Response) => {
-    const { isGuest, facilityCode } = getTenantContext(req);
-    const { limit, offset } = validatePaginationParams(req.query.limit, req.query.offset, 50, 100);
-    const page = paginateItems(serverStore.getReports(isGuest, facilityCode), limit, offset);
-    res.json({
-      success: true,
-      reports: page.items,
-      total: page.total,
-      limit: page.limit,
-      offset: page.offset,
-      hasMore: page.hasMore,
-    });
+  app.get('/api/reports', tenantReadAuth, async (req: Request, res: Response) => {
+    try {
+      const { isGuest, facilityCode } = getTenantContext(req);
+      const { limit, offset } = validatePaginationParams(req.query.limit, req.query.offset, 50, 100);
+      const page = paginateItems(await serverStore.getReportsAsync(isGuest, facilityCode), limit, offset);
+      res.json({
+        success: true,
+        reports: page.items,
+        total: page.total,
+        limit: page.limit,
+        offset: page.offset,
+        hasMore: page.hasMore,
+      });
+    } catch (err: any) {
+      handleRouteError(res, err, 'Failed to fetch reports.');
+    }
   });
 
   app.post('/api/reports', tenantWriteAuth, (req: Request, res: Response) => {
@@ -1404,6 +1416,48 @@ async function startServer() {
     }
   });
 
+  // Cloud Scheduler / operator trigger. Authenticated with CRON_SECRET, not a clinic session.
+  app.post('/api/jobs/weekly-reports', async (req: Request, res: Response) => {
+    try {
+      const headerSecret =
+        (typeof req.headers['x-cron-secret'] === 'string' && req.headers['x-cron-secret']) ||
+        (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined);
+
+      if (!serverEnv.cron.isConfigured) {
+        res.status(503).json({
+          error: 'Weekly report job is not configured. Set CRON_SECRET.',
+          code: 'CRON_NOT_CONFIGURED',
+          requestId: (req as any).requestId,
+        });
+        return;
+      }
+
+      if (!verifyCronSecret(headerSecret)) {
+        res.status(401).json({
+          error: 'Invalid or missing cron secret.',
+          code: 'INVALID_CRON_SECRET',
+          requestId: (req as any).requestId,
+        });
+        return;
+      }
+
+      const payload = sanitizePayload(req.body || {});
+      const result = await runWeeklyReportJob({
+        weekId: typeof payload.weekId === 'string' ? payload.weekId : undefined,
+        force: payload.force === true,
+        includeGuest: payload.includeGuest === true,
+      });
+
+      res.json({
+        success: true,
+        ...result,
+        requestId: (req as any).requestId,
+      });
+    } catch (err: any) {
+      handleRouteError(res, err, 'Weekly report job failed.');
+    }
+  });
+
   // JSON 404 for unknown /api/* routes (must precede SPA fallback)
   app.all('/api/{*splat}', (req: Request, res: Response) => {
     res.status(404).json({
@@ -1469,7 +1523,7 @@ async function startServer() {
   // Safe HTTP server timeouts
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
-  server.requestTimeout = 30_000;
+  server.requestTimeout = 60_000;
 
   // Graceful shutdown flushing persisted state
   const shutdown = (signal: string) => {

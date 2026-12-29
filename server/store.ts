@@ -20,7 +20,7 @@ import {
   INITIAL_RECOVERY_ENTRIES,
 } from '../constants/sampleDebts';
 import { normalizeFacilityId } from '../utils/validation';
-import { adminDb, isFirestoreAdminAvailable } from './firebaseAdmin';
+import { adminDb, hasFirestoreAdminCredentials, isFirestoreAdminAvailable } from './firebaseAdmin';
 
 export class ConflictError extends Error {
   public readonly status = 409;
@@ -161,7 +161,7 @@ export class Store {
   }
 
   private get canSyncFirestore(): boolean {
-    return !this.disableFirestoreSync && isFirestoreAdminAvailable;
+    return !this.disableFirestoreSync && isFirestoreAdminAvailable && hasFirestoreAdminCredentials();
   }
 
   private getStore(isGuest = true, facilityId = 'MFL #14920'): ServerDataStore {
@@ -650,6 +650,33 @@ export class Store {
     return [...this.getStore(isGuest, facilityId).recoveryEntries];
   }
 
+  public async getRecoveryEntriesAsync(isGuest = true, facilityId?: string): Promise<RecoveryLogEntry[]> {
+    const store = this.getStore(isGuest, facilityId);
+    if (isGuest || !facilityId) {
+      return [...store.recoveryEntries];
+    }
+
+    if (this.canSyncFirestore) {
+      try {
+        const cleanFac = normalizeFacilityId(facilityId);
+        const snap = await adminDb.collection('facilities').doc(cleanFac).collection('recoveryLog').limit(200).get();
+        if (!snap.empty) {
+          const firestoreItems: RecoveryLogEntry[] = [];
+          snap.forEach(docSnap => {
+            firestoreItems.push({ id: docSnap.id, ...docSnap.data() } as RecoveryLogEntry);
+          });
+          store.recoveryEntries = firestoreItems;
+          this.saveToDisk();
+          return firestoreItems;
+        }
+      } catch (e: any) {
+        logFirestoreWriteError('getRecoveryEntriesAsync', e);
+      }
+    }
+
+    return [...store.recoveryEntries];
+  }
+
   public addRecoveryEntry(
     entry: RecoveryLogEntry,
     isGuest = true,
@@ -720,6 +747,78 @@ export class Store {
     return [...this.getStore(isGuest, facilityId).reports];
   }
 
+  public async getReportsAsync(isGuest = true, facilityId?: string): Promise<ReportOutput[]> {
+    const store = this.getStore(isGuest, facilityId);
+    if (isGuest || !facilityId) {
+      return [...store.reports];
+    }
+
+    if (this.canSyncFirestore) {
+      try {
+        const cleanFac = normalizeFacilityId(facilityId);
+        const snap = await adminDb.collection('facilities').doc(cleanFac).collection('reports').limit(50).get();
+        if (!snap.empty) {
+          const firestoreItems: ReportOutput[] = [];
+          snap.forEach(docSnap => {
+            firestoreItems.push({ id: docSnap.id, ...docSnap.data() } as ReportOutput);
+          });
+          firestoreItems.sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
+          store.reports = firestoreItems;
+          this.saveToDisk();
+          return firestoreItems;
+        }
+      } catch (e: any) {
+        logFirestoreWriteError('getReportsAsync', e);
+      }
+    }
+
+    return [...store.reports];
+  }
+
+  public findReportById(reportId: string, isGuest = true, facilityId?: string): ReportOutput | null {
+    return this.getStore(isGuest, facilityId).reports.find(r => r.id === reportId) || null;
+  }
+
+  public async findReportByIdAsync(reportId: string, isGuest = true, facilityId?: string): Promise<ReportOutput | null> {
+    const reports = await this.getReportsAsync(isGuest, facilityId);
+    return reports.find(r => r.id === reportId) || null;
+  }
+
+  public listRegisteredFacilities(): FacilityRegistryRecord[] {
+    return [...this.facilityRegistry.values()];
+  }
+
+  public async listRegisteredFacilitiesAsync(): Promise<FacilityRegistryRecord[]> {
+    if (this.canSyncFirestore) {
+      try {
+        const snap = await adminDb.collection('facilities').limit(200).get();
+        snap.forEach(docSnap => {
+          const data = docSnap.data() as Partial<FacilityRegistryRecord>;
+          const facilityCode = data.facilityCode || docSnap.id;
+          const facilityId = normalizeFacilityId(data.facilityId || facilityCode);
+          if (!facilityId) return;
+          const existing = this.facilityRegistry.get(facilityId);
+          this.facilityRegistry.set(facilityId, {
+            facilityId,
+            facilityCode,
+            facilityName: data.facilityName || existing?.facilityName || facilityCode,
+            facilityType: data.facilityType === 'public_faith' ? 'public_faith' : 'private',
+            adminUserId: data.adminUserId || existing?.adminUserId || '',
+            adminEmail: data.adminEmail || existing?.adminEmail || '',
+            adminName: data.adminName || existing?.adminName || '',
+            createdAt: data.createdAt || existing?.createdAt || new Date().toISOString(),
+            updatedAt: data.updatedAt || existing?.updatedAt || new Date().toISOString(),
+          });
+        });
+        if (!snap.empty) this.saveToDisk();
+      } catch (e: any) {
+        logFirestoreWriteError('listRegisteredFacilitiesAsync', e);
+      }
+    }
+
+    return [...this.facilityRegistry.values()];
+  }
+
   public saveReport(report: ReportOutput, isGuest = true, facilityId?: string, actor?: AuditActor): ReportOutput {
     const store = this.getStore(isGuest, facilityId);
     const saved: ReportOutput = {
@@ -727,7 +826,12 @@ export class Store {
       id: report.id || `RPT-${Date.now()}`,
       createdBy: actor?.userId || report.createdBy || 'system',
     };
-    store.reports = [saved, ...store.reports.slice(0, 49)];
+    const existingIdx = store.reports.findIndex(r => r.id === saved.id);
+    if (existingIdx >= 0) {
+      store.reports[existingIdx] = saved;
+    } else {
+      store.reports = [saved, ...store.reports.slice(0, 49)];
+    }
     this.logAudit(
       {
         id: `AUDIT-${Date.now()}`,
@@ -747,6 +851,18 @@ export class Store {
       facilityId
     );
     this.saveToDisk();
+
+    if (!isGuest && facilityId && this.canSyncFirestore && saved.id) {
+      const cleanFac = normalizeFacilityId(facilityId);
+      adminDb
+        .collection('facilities')
+        .doc(cleanFac)
+        .collection('reports')
+        .doc(saved.id)
+        .set(saved, { merge: true })
+        .catch(err => logFirestoreWriteError('saveReport', err));
+    }
+
     return saved;
   }
 

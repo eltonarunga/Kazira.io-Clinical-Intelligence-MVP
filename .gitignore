@@ -9,4 +9,15 @@ dist/
 
 # Ephemeral runtime data & secrets
 data/
+.session_secret
+*.pem
+*.p12
+service-account*.json
+
+# Emulator / local tooling
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+
 .DS_Store

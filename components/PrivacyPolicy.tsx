@@ -12,7 +12,7 @@ export const PrivacyPolicy: React.FC = () => (
         <div className="flex items-center gap-2">
           <h2 className="text-xl font-bold font-headline-sm text-on-surface">Privacy Policy &amp; KDPA Compliance</h2>
           <span className="px-2 py-0.5 text-[10px] font-bold bg-primary/10 text-primary rounded border border-primary/20">
-            KDPA 2019 Certified
+            KDPA 2019 · DPIA In Progress
           </span>
         </div>
         <p className="text-xs text-on-surface-variant mt-1">

@@ -14,8 +14,18 @@ export interface ServerEnv {
   readonly allowedOrigins: readonly string[];
   readonly session: {
     readonly secret: string;
-    readonly source: 'env' | 'ephemeral';
+    readonly source: 'env' | 'test';
     readonly ttlMs: number;
+  };
+  readonly cron: {
+    readonly secret: string | undefined;
+    readonly isConfigured: boolean;
+  };
+  readonly gemini: {
+    readonly narrativeModel: string;
+    readonly auditModel: string;
+    readonly timeoutMs: number;
+    readonly maxRetries: number;
   };
   readonly rateLimit: {
     readonly windowMs: number;
@@ -52,7 +62,8 @@ export const DEFAULT_FHIR_BASE_URL = 'https://kenyaemr.health.go.ke/openmrs/ws/f
 const DEFAULT_FIREBASE_PROJECT_ID = 'kazira-io';
 const DEFAULT_FIRESTORE_DATABASE_ID = 'ai-studio-kaziraioclinicin-ed928fd1-5a41-4c48-ad3d-3be773cab9f4';
 
-const EPHEMERAL_SECRET_GLOBAL_KEY = '__kazira_runtime_session_secret';
+const TEST_SECRET_GLOBAL_KEY = '__kazira_test_session_secret';
+const MIN_AUTH_SECRET_LENGTH = 32;
 
 const KNOWN_PLACEHOLDER_PATTERNS: readonly RegExp[] = [
   /^placeholder$/i,
@@ -291,38 +302,51 @@ function parseAllowedOrigins(raw: string | undefined): string[] {
   return origins;
 }
 
+export function isNodeTestRuntime(
+  sourceEnv: Record<string, string | undefined> = process.env
+): boolean {
+  return (
+    parseNodeEnv(sourceEnv.NODE_ENV) === 'test' ||
+    Boolean(sourceEnv.NODE_TEST_CONTEXT)
+  );
+}
+
 /**
- * Resolves the HMAC session signing secret from `process.env.AUTH_SECRET`,
- * falling back to an in-memory 256-bit cryptographic random key cached on `globalThis`.
+ * Resolves the HMAC session signing secret from `process.env.AUTH_SECRET`.
+ * Production and development fail closed when the secret is missing or too short.
+ * Automated tests may use a process-local secret so the suite can run without host secrets.
  * Secrets are never written to local disk files.
  */
 export function resolveSessionSecret(
   sourceEnv: Record<string, string | undefined> = process.env,
   isProd: boolean = parseNodeEnv(sourceEnv.NODE_ENV) === 'production'
-): { secret: string; source: 'env' | 'ephemeral'; warning?: string } {
+): { secret: string; source: 'env' | 'test'; warning?: string } {
   const candidate = normalizeSecret(sourceEnv.AUTH_SECRET);
-  if (candidate && candidate.length >= 16) {
-    const warning =
-      isProd && candidate.length < 32
-        ? 'AUTH_SECRET is shorter than 32 characters; use a 32+ character secret in production.'
-        : undefined;
-    return { secret: candidate, source: 'env', warning };
+  if (candidate && candidate.length >= MIN_AUTH_SECRET_LENGTH) {
+    return { secret: candidate, source: 'env' };
   }
 
-  const globalStore = globalThis as Record<string, unknown>;
-  let ephemeral = globalStore[EPHEMERAL_SECRET_GLOBAL_KEY];
-  if (typeof ephemeral !== 'string' || ephemeral.length < 64) {
-    ephemeral = crypto.randomBytes(32).toString('hex');
-    globalStore[EPHEMERAL_SECRET_GLOBAL_KEY] = ephemeral;
+  if (isNodeTestRuntime(sourceEnv)) {
+    const globalStore = globalThis as Record<string, unknown>;
+    let testSecret = globalStore[TEST_SECRET_GLOBAL_KEY];
+    if (typeof testSecret !== 'string' || testSecret.length < MIN_AUTH_SECRET_LENGTH) {
+      testSecret = crypto.randomBytes(32).toString('hex');
+      globalStore[TEST_SECRET_GLOBAL_KEY] = testSecret;
+    }
+    return {
+      secret: testSecret as string,
+      source: 'test',
+      warning: 'AUTH_SECRET is unset in the test runtime; using a process-local signing secret.',
+    };
   }
 
-  const warning = candidate
-    ? 'AUTH_SECRET is too short (minimum 16 characters); generated an in-memory signing secret for this runtime.'
-    : isProd
-      ? 'AUTH_SECRET is not set; using an ephemeral in-memory signing secret (sessions reset on restart).'
-      : undefined;
-
-  return { secret: ephemeral as string, source: 'ephemeral', warning };
+  const reason = candidate
+    ? `AUTH_SECRET is shorter than ${MIN_AUTH_SECRET_LENGTH} characters.`
+    : 'AUTH_SECRET is missing.';
+  throw new Error(
+    `[FATAL SECURITY] ${reason} Set AUTH_SECRET from the environment (32+ characters). ` +
+      `The server refuses to start without it${isProd ? ' in production' : ''}.`
+  );
 }
 
 /**
@@ -384,6 +408,13 @@ export function buildServerEnv(
   if (sessionResolved.warning) warnings.push(sessionResolved.warning);
 
   const sessionTtlHours = parsePositiveInt(sourceEnv.SESSION_TTL_HOURS, 24, 1, 168);
+  const cronSecret = normalizeSecret(sourceEnv.CRON_SECRET);
+  if (isProd && !cronSecret) {
+    warnings.push('CRON_SECRET is not set; scheduled weekly report jobs will reject requests.');
+  }
+
+  const narrativeModel = (sourceEnv.GEMINI_NARRATIVE_MODEL || 'gemini-3.8-flash').trim() || 'gemini-3.8-flash';
+  const auditModel = (sourceEnv.GEMINI_AUDIT_MODEL || narrativeModel).trim() || narrativeModel;
 
   const dhis2BaseUrl = validateExternalUrl(
     sourceEnv.DHIS2_BASE_URL,
@@ -422,6 +453,16 @@ export function buildServerEnv(
       source: sessionResolved.source,
       ttlMs: sessionTtlHours * 60 * 60 * 1000,
     }),
+    cron: Object.freeze({
+      secret: cronSecret,
+      isConfigured: Boolean(cronSecret && cronSecret.length >= 16),
+    }),
+    gemini: Object.freeze({
+      narrativeModel,
+      auditModel,
+      timeoutMs: parsePositiveInt(sourceEnv.GEMINI_TIMEOUT_MS, 20_000, 3_000, 60_000),
+      maxRetries: parsePositiveInt(sourceEnv.GEMINI_MAX_RETRIES, 2, 0, 5),
+    }),
     rateLimit: Object.freeze({
       windowMs: parsePositiveInt(sourceEnv.RATE_LIMIT_WINDOW_MS, 60_000, 1_000, 3_600_000),
       maxApiRequests: parsePositiveInt(sourceEnv.RATE_LIMIT_MAX_API, 120, 10, 10_000),
@@ -450,10 +491,7 @@ export function buildServerEnv(
 }
 
 // Auto-load local .env files on server startup (skip during automated unit tests)
-const isRunningNodeTest =
-  process.env.NODE_ENV === 'test' ||
-  process.execArgv.includes('--test') ||
-  process.argv.includes('--test');
+const isRunningNodeTest = isNodeTestRuntime(process.env);
 
 const initialLoadedEnvFiles = isRunningNodeTest ? [] : loadLocalEnvFiles();
 
@@ -502,6 +540,7 @@ export function getEnvDiagnostics(config: ServerEnv = serverEnv) {
     port: config.port,
     geminiConfigured: Boolean(getGeminiApiKey()),
     sessionSecretMode: config.session.source,
+    cronConfigured: config.cron.isConfigured,
     firebase: {
       projectId: config.firebase.projectId,
       source: config.firebase.source,
@@ -537,6 +576,7 @@ export function logStartupEnvSummary(config: ServerEnv = serverEnv): void {
     `[Env] mode=${diag.nodeEnv} port=${diag.port} ${envFileNote} ` +
       `gemini=${diag.geminiConfigured ? 'configured' : 'deterministic'} ` +
       `session=${diag.sessionSecretMode} ` +
+      `cron=${diag.cronConfigured ? 'configured' : 'disabled'} ` +
       `dhis2=${diag.integrations.dhis2.mode} ` +
       `fhir=${diag.integrations.fhir.mode} ` +
       `sms=${diag.integrations.sms.mode} ` +

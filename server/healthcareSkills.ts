@@ -5,10 +5,10 @@ import {
   HealthcareSkillExecutionResult,
   EcosystemConnector
 } from '../types';
-import { getGeminiClient, markGeminiKeyInvalidIfAuthError } from './gemini';
+import { generateGeminiContent } from './gemini';
 
 // ==========================================
-// 1. SKILLS CATALOG (Gemini for Healthcare)
+// 1. SKILLS CATALOG (Kazira clinical workflow skills)
 // ==========================================
 export const HEALTHCARE_SKILLS_CATALOG: HealthcareSkillDefinition[] = [
   {
@@ -99,7 +99,7 @@ export const HEALTHCARE_SKILLS_CATALOG: HealthcareSkillDefinition[] = [
 ];
 
 // ==========================================
-// 2. CONNECTORS ECOSYSTEM (Gemini for Healthcare)
+// 2. CONNECTORS ECOSYSTEM
 // ==========================================
 export const ECOSYSTEM_CONNECTORS: EcosystemConnector[] = [
   {
@@ -665,10 +665,8 @@ export async function executeHealthcareSkill(
   req: HealthcareSkillExecutionRequest
 ): Promise<HealthcareSkillExecutionResult> {
   const modelToUse = req.modelChoice || 'gemini-3.8-flash';
-  const ai = getGeminiClient();
 
-  if (ai) {
-    try {
+  try {
       const skillDef = HEALTHCARE_SKILLS_CATALOG.find(s => s.id === req.skillId) || HEALTHCARE_SKILLS_CATALOG[0];
 
       const systemPrompt = `You are the Clinical Workflow Assistant in Kazira Clinical Intelligence, operating inside Kenyan healthcare facilities under Kenya Data Protection Act 2019 (KDPA 2019) governance and mandatory human oversight.
@@ -691,16 +689,16 @@ ${req.clinicalData || 'Patient records pulled from KenyaEMR OpenMRS FHIR bridge 
 
 ${req.customDirectives ? `Custom Facility Directives: ${req.customDirectives}` : ''}
 
-Respond with full structured analysis matching the Gemini for Healthcare schema.`;
+Respond with full structured analysis matching the Kazira clinical skills schema.`;
 
-      const response = await ai.models.generateContent({
+      const response = await generateGeminiContent({
+        purpose: `healthcare-skill:${req.skillId}`,
         model: modelToUse,
         contents: userPrompt,
-        config: {
-          systemInstruction: systemPrompt,
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-          responseSchema: {
+        systemInstruction: systemPrompt,
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: {
             type: Type.OBJECT,
             properties: {
               status: { type: Type.STRING, enum: ['COMPLETED', 'ACTION_REQUIRED', 'FLAGGED'] },
@@ -793,8 +791,7 @@ Respond with full structured analysis matching the Gemini for Healthcare schema.
               }
             },
             required: ['status', 'executiveSummary', 'multiStepPlanTrace', 'citations', 'recommendations']
-          }
-        }
+          },
       });
 
       if (response?.text) {
@@ -827,11 +824,9 @@ Respond with full structured analysis matching the Gemini for Healthcare schema.
           kdpaPseudonymToken: `KDPA-HMAC-SHA256-${req.patientRef.slice(-4)}-VERIFIED`
         };
       }
-    } catch (err) {
-      markGeminiKeyInvalidIfAuthError(err);
-      const message = err instanceof Error ? err.message : 'Unknown error';
-      console.warn('[healthcareSkills] Live Gemini unavailable, using deterministic engine:', message);
-    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    console.warn('[healthcareSkills] Live Gemini unavailable, using deterministic engine:', message);
   }
 
   return executeSkillDeterministically(req);

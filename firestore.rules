@@ -274,6 +274,17 @@ service cloud.firestore {
         allow delete: if isValidId(memberId) && isFacilityAdmin(facilityId);
       }
 
+      // De-identified patient tokens only (minimum necessary under KDPA 2019)
+      match /patients/{patientRef} {
+        allow read: if isValidId(patientRef) && isFacilityMember(facilityId);
+        allow create, update: if isValidId(patientRef) && isFacilityEditor(facilityId) &&
+          incoming().keys().hasOnly(['patientRef', 'lastEncounterDate', 'encounterCount', 'updatedAt']) &&
+          incoming().patientRef == patientRef &&
+          isBoundedString(incoming().patientRef, 1, 120) &&
+          (!('encounterCount' in incoming()) || (incoming().encounterCount is number && incoming().encounterCount >= 0));
+        allow delete: if isValidId(patientRef) && isFacilityAdmin(facilityId);
+      }
+
       // Unbilled Procedures & Debts
       match /debts/{debtId} {
         allow read: if isValidId(debtId) && isFacilityMember(facilityId);
